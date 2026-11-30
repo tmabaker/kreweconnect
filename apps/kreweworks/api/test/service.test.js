@@ -105,3 +105,19 @@ test('the service read route returns the IT view: no HR-only termination fields,
   assert.deepEqual(await workflow.get(r.id), (await workflow.get(r.id)));
   assert.equal((await workflow.events(r.id)).length, res.body.events.length);
 });
+
+test('the scheduled directory sync needs the service key and answers counts only', async () => {
+  const graph = require('../src/lib/graph');
+  const orig = { configured: graph.configured, directory: graph.directory };
+  graph.configured = () => true;
+  graph.directory = async () => [{ id: 'e9', displayName: 'Boudreaux, Lou', givenName: 'Lou', surname: 'Boudreaux', upn: 'lou@bayoudemo.example', mail: 'lou@bayoudemo.example', licensed: true, mobilePhone: '+12255550150' }];
+  try {
+    assert.equal((await post('service/people/sync', {})).status, 403);
+    assert.equal((await post('service/people/sync', {}, 'wrong-key-of-same-len')).status, 403);
+    const res = await post('service/people/sync', {}, 'test-service-key');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.created, 1); assert.equal(res.body.directoryUsers, 1); assert.equal(res.body.missing, 0);
+    assert.doesNotMatch(JSON.stringify(res.body), /lou@|Boudreaux|555/);
+    assert.equal((await people.list()).find(p => p.workEmail === 'lou@bayoudemo.example').mobile, '+12255550150');
+  } finally { Object.assign(graph, orig); }
+});
