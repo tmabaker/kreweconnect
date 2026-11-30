@@ -1,7 +1,7 @@
 'use strict';
 // Keeps the people registry in step with the client's Microsoft 365 directory, so existing employees
 // can be changed or terminated without anyone entering them first. Licensed, enabled members only.
-// The directory adds people and refreshes title, department and manager; it never terminates anyone.
+// The directory adds people and refreshes title, department, manager and mobile; it never terminates anyone.
 // Active people the directory no longer lists are reported for HR to review.
 const graph = require('./graph');
 const people = require('./people');
@@ -25,6 +25,11 @@ function names(u) {
   return { firstName: parts[0] || '', lastName: parts.slice(1).join(' ') };
 }
 
+// The directory mobile is canonical (it mirrors the MFA phone). Junk such as "0" is ignored.
+function directoryMobile(u) {
+  return String(u.mobilePhone || '').replace(/\D/g, '').length >= 10 ? people.normMobile(u.mobilePhone) : '';
+}
+
 async function lastRun() { return getStore().get('settings', 'settings', KEY); }
 
 async function run() {
@@ -42,13 +47,13 @@ async function run() {
       const n = names(u);
       if (!n.firstName || !n.lastName) continue;
       jobs.push(() => people.create({ ...n, workEmail: email, entraId: u.id, storeId: storeFor(u), department: u.department, title: u.jobTitle,
-        employeeNumber: u.employeeId, mobile: u.mobilePhone, managerUpn: u.managerUpn, managerName: u.managerName, status: 'active', notes: 'Added from the company directory.' }, ACTOR).then(() => { created++; }));
+        employeeNumber: u.employeeId, mobile: directoryMobile(u), managerUpn: u.managerUpn, managerName: u.managerName, status: 'active', notes: 'Added from the company directory.' }, ACTOR).then(() => { created++; }));
       continue;
     }
     seen.add(p.id);
     if (p.status !== 'active') continue;
     const patch = { entraId: u.id, workEmail: p.workEmail || email, title: u.jobTitle || p.title, department: u.department || p.department,
-      managerUpn: u.managerUpn || p.managerUpn, managerName: u.managerName || p.managerName, employeeNumber: p.employeeNumber || u.employeeId, storeId: p.storeId || storeFor(u) };
+      managerUpn: u.managerUpn || p.managerUpn, managerName: u.managerName || p.managerName, employeeNumber: p.employeeNumber || u.employeeId, storeId: p.storeId || storeFor(u), mobile: directoryMobile(u) || p.mobile };
     if (Object.keys(patch).some(k => (p[k] || '') !== (patch[k] || ''))) jobs.push(() => people.save(Object.assign(p, patch)).then(() => { updated++; }));
   }
   for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));
