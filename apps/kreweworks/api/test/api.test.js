@@ -163,6 +163,23 @@ test('directory sync adds licensed staff, refreshes them, flags leavers and neve
   } finally { Object.assign(graph, orig); }
 });
 
+test('the Tech Tools Modify link carries the tenant and only the values the change states', async () => {
+  const workflow = require('../src/lib/workflow');
+  const people = require('../src/lib/people');
+  const actor = { upn: 'tammy@noitgroup.com', name: 'Tammy' };
+  const p = await people.create({ firstName: 'Link', lastName: 'Check', storeId: 'north', department: 'Sales', title: 'Sales Associate', workEmail: 'lcheck@bayoudemo.example', status: 'active' }, actor);
+  const r = await workflow.createChange({ personId: p.id, changeTypes: ['contact', 'title'], effectiveDate: '2026-12-01', to: { mobile: '225-555-0188', title: 'Sales Manager', department: 'Service' } }, actor);
+  const res = await call('GET', `requests/${r.id}`, null, 'tammy@noitgroup.com', '00000000-0000-4000-8000-0000000a0017');
+  assert.equal(res.status, 200);
+  const link = new URL(res.body.links.modifyUser);
+  assert.equal(link.searchParams.get('upn'), 'lcheck@bayoudemo.example');
+  assert.equal(link.searchParams.get('ref'), r.id);
+  assert.equal(link.searchParams.get('mobile'), '+12255550188');
+  assert.equal(link.searchParams.get('title'), 'Sales Manager');
+  assert.equal(link.searchParams.get('dept'), null, 'department was not a stated change');
+  assert.ok(link.searchParams.get('tenant'));
+});
+
 test('help: profile videos are validated, filtered by role and served from /help/', async () => {
   const help = require('../src/lib/help');
   const h = help.normalize({ intro: 'Training', videos: [

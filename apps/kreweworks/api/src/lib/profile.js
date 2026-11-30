@@ -59,6 +59,8 @@ function normalize(raw, source) {
   p.accessProfiles = raw.accessProfiles || { groups: {} };
   p.itPartner = raw.itPartner || null;
   p.techtools = raw.techtools || null;
+  // Every client can request a mobile number change; IT applies it to Microsoft 365 through Tech Tools.
+  if (Array.isArray(p.changeTypes) && !p.changeTypes.some(c => c.key === 'contact')) p.changeTypes = p.changeTypes.concat({ key: 'contact', label: 'Mobile phone number change' });
   p.initialAccess = Array.isArray(raw.initialAccess) ? raw.initialAccess : [];
   p.help = require('./help').normalize(raw.help);
   return p;

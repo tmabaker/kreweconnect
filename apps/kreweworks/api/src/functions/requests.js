@@ -93,7 +93,19 @@ app.http('requests-get', { methods: ['GET'], authLevel: 'anonymous', route: 'req
     const q = new URLSearchParams({ first: person.firstName, last: person.lastName, company: (people.storeById(r.storeId) || {}).name || '', dept: r.department, title: r.title, mobile: person.mobile || '', manager: r.managerUpn || '', start: r.hire.startDate || '', endpoint: c.endpointName || '', employeeId: r.hire.employeeNumber || person.employeeNumber || '', personalEmail: person.personalEmail || '', ref: r.id });
     if (pages.addUser) links.addUser = `${tt}/${pages.addUser}?${q.toString()}`;
   }
-  if (r.type === 'change' && person && pages.modifyUser) links.modifyUser = `${tt}/${pages.modifyUser}?${new URLSearchParams({ upn: person.workEmail || '', ref: r.id }).toString()}`;
+  if (r.type === 'change' && person && pages.modifyUser) {
+    // Carry every new value the request states, so Tech Tools opens on the right person with the change filled in.
+    const c = r.change, has = k => c.changeTypes.includes(k);
+    const q = { upn: person.workEmail || '', ref: r.id, tenant: config.tenantId || '' };
+    if (has('transfer') && c.to.storeId) q.company = (people.storeById(c.to.storeId) || {}).name || '';
+    if (has('department') && c.to.department) q.dept = c.to.department;
+    if (has('title') && c.to.title) q.title = c.to.title;
+    if (has('manager') && c.to.managerUpn) q.manager = c.to.managerUpn;
+    if (has('workspace') && c.to.endpointName) q.endpoint = c.to.endpointName;
+    if (has('name')) { if (c.to.firstName) q.first = c.to.firstName; if (c.to.lastName) q.last = c.to.lastName; }
+    if (has('contact') && c.to.mobile) q.mobile = c.to.mobile;
+    links.modifyUser = `${tt}/${pages.modifyUser}?${new URLSearchParams(Object.fromEntries(Object.entries(q).filter(([, v]) => v))).toString()}`;
+  }
   if (r.type === 'termination' && person && pages.removeUser) links.removeUser = `${tt}/${pages.removeUser}?${new URLSearchParams({ upn: person.workEmail || '', ref: r.id, tenant: config.tenantId, endpoint: r.termination.deviceEndpointName || '', lastDay: r.termination.lastDay || '' }).toString()}`;
   const packetInfo = r.type === 'hire' ? { status: packet.inviteStatus(r), link: (r.hire.packet.invite && packet.inviteStatus(r) === 'active') ? `${config.baseUrl}/apply.html?t=${r.hire.packet.invite.token}` : '', expiresAt: r.hire.packet.invite ? r.hire.packet.invite.expiresAt : '', sentTo: r.hire.packet.invite ? r.hire.packet.invite.sentTo : '', submittedAt: r.hire.packet.submission ? r.hire.packet.submission.submittedAt : '', purgedAt: r.hire.packet.submission ? r.hire.packet.submission.purgedAt : '' } : null;
   return ok({ request: workflow.redact(r, caller), person: people.redact(person, caller), packet: packetInfo, events: evs.filter(e => !e.hrOnly || caller.can('hr')), stage: { label: def.label, owner: def.owner, help: def.help || '', step: def.step }, actions: workflow.allowedActions(r, caller), links, canComment: true });

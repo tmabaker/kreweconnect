@@ -14,6 +14,8 @@ const nowIso = () => new Date().toISOString();
 
 function clean(s, max) { return String(s == null ? '' : s).trim().slice(0, max || 2000); }
 function bool(v) { return v === true || v === 'true' || v === 'on' || v === 1; }
+// A mobile number for a change request: E.164, and only when it has at least 10 digits.
+function changeMobile(v) { return String(v || '').replace(/\D/g, '').length >= 10 ? people.normMobile(v) : ''; }
 function isoDate(v) { const s = clean(v, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
 
 async function listAll() { return getStore().list('requests', PK); }
@@ -197,6 +199,8 @@ async function createChange(input, actor) {
   if (!effectiveDate) throw new HttpError(400, 'Effective date is required.');
   const to = input.to || {};
   if (types.includes('transfer') && !people.storeById(to.storeId)) throw new HttpError(400, 'Choose the destination store.');
+  const mobile = changeMobile(to.mobile);
+  if (types.includes('contact') && !mobile) throw new HttpError(400, 'Enter the new mobile number, with area code.');
   const r = {
     id: newId('C'), type: 'change', personId: person.id, stage: 'submitted',
     storeId: person.storeId, department: person.department, title: person.title,
@@ -204,12 +208,13 @@ async function createChange(input, actor) {
     createdAt: nowIso(), createdBy: actor.upn, createdByName: actor.name, priority: clean(input.priority, 20) || 'normal',
     change: {
       changeTypes: types, effectiveDate,
-      from: { storeId: person.storeId, department: person.department, title: person.title, managerUpn: person.managerUpn, managerName: person.managerName, workEmail: person.workEmail },
+      from: { storeId: person.storeId, department: person.department, title: person.title, managerUpn: person.managerUpn, managerName: person.managerName, workEmail: person.workEmail, mobile: person.mobile || '' },
       to: {
         storeId: clean(to.storeId, 60), department: clean(to.department, 80), title: clean(to.title, 80),
         managerUpn: clean(to.managerUpn, 120).toLowerCase(), managerName: clean(to.managerName, 120),
         extension: clean(to.extension, 10), endpointName: clean(to.endpointName, 15).toUpperCase(), workArea: clean(to.workArea, 200),
-        firstName: clean(to.firstName, 80), lastName: clean(to.lastName, 80), preferredName: clean(to.preferredName, 80)
+        firstName: clean(to.firstName, 80), lastName: clean(to.lastName, 80), preferredName: clean(to.preferredName, 80),
+        mobile: types.includes('contact') ? mobile : ''
       },
       accessAdd: clean(input.accessAdd, 1000), accessRemove: clean(input.accessRemove, 1000),
       equipment: clean(input.equipment, 1000), reason: clean(input.reason, 2000),
@@ -397,6 +402,7 @@ async function applyAction(r, action, payload, actor) {
       case 'edit': {
         const to = payload.to || {};
         for (const k of ['storeId', 'department', 'title', 'managerUpn', 'managerName', 'extension', 'endpointName', 'workArea', 'firstName', 'lastName', 'preferredName']) if (to[k] !== undefined) c.to[k] = clean(to[k], 200);
+        if (to.mobile !== undefined && c.changeTypes.includes('contact')) { const m = changeMobile(to.mobile); if (!m) throw new HttpError(400, 'Enter the new mobile number, with area code.'); c.to.mobile = m; }
         for (const k of ['accessAdd', 'accessRemove', 'equipment', 'reason']) if (payload[k] !== undefined) c[k] = clean(payload[k], 2000);
         if (payload.effectiveDate) { const d = isoDate(payload.effectiveDate); if (d) c.effectiveDate = d; }
         break; }
@@ -413,6 +419,7 @@ async function applyAction(r, action, payload, actor) {
           if (c.changeTypes.includes('department') && c.to.department) patch.department = c.to.department;
           if (c.changeTypes.includes('title') && c.to.title) patch.title = c.to.title;
           if (c.changeTypes.includes('manager') && c.to.managerUpn) { patch.managerUpn = c.to.managerUpn; patch.managerName = c.to.managerName; }
+          if (c.changeTypes.includes('contact') && c.to.mobile) patch.mobile = c.to.mobile;
           if (c.changeTypes.includes('name')) { if (c.to.firstName) patch.firstName = c.to.firstName; if (c.to.lastName) patch.lastName = c.to.lastName; patch.preferredName = c.to.preferredName; }
           await people.applyOutcome(person, patch);
         }
