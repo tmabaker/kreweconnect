@@ -9,7 +9,7 @@ const data = require('./profile');
 const { getStore } = require('./store');
 
 const KEY = 'directorySync';
-const INTERVAL_MS = parseInt(process.env.PORTAL_SYNC_INTERVAL_HOURS || '6', 10) * 3600 * 1000;
+const INTERVAL_MS = parseInt(process.env.PORTAL_SYNC_INTERVAL_HOURS || '4', 10) * 3600 * 1000;
 const ACTOR = { upn: 'directory-sync' };
 let running = null;
 

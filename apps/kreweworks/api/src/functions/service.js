@@ -8,6 +8,7 @@ const { route, ok, readJson, HttpError } = require('../lib/http');
 const workflow = require('../lib/workflow');
 const config = require('../lib/config');
 const people = require('../lib/people');
+const directorySync = require('../lib/sync');
 
 function requireServiceKey(request) {
   if (!config.serviceKey) throw new HttpError(503, 'PORTAL_SERVICE_KEY is not set on this portal.');
@@ -41,4 +42,13 @@ app.http('service-request-read', { methods: ['GET'], authLevel: 'anonymous', rou
   const person = p ? Object.fromEntries(PERSON_FIELDS.filter(k => p[k] !== undefined).map(k => [k, p[k]])) : null;
   const events = (await workflow.events(r.id)).map(e => ({ id: e.id, at: e.at, action: e.action, by: e.byName || e.by, note: e.note }));
   return ok({ request: workflow.redact(r, SERVICE_CALLER), person, events });
+}, { anonymous: true }) });
+
+// POST /api/service/people/sync — the scheduled directory sync (a GitHub Action every 4 hours). Same work as
+// HR's sync button. Answers counts only: no names or email addresses, so nothing personal lands in a CI log.
+app.http('service-people-sync', { methods: ['POST'], authLevel: 'anonymous', route: 'service/people/sync', handler: route(async (request) => {
+  requireServiceKey(request);
+  const r = await directorySync.sync(true);
+  if (r.skipped) return ok({ skipped: r.skipped });
+  return ok({ at: r.at, directoryUsers: r.directoryUsers, created: r.created, updated: r.updated, missing: (r.missing || []).length });
 }, { anonymous: true }) });
