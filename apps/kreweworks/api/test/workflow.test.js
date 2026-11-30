@@ -125,6 +125,20 @@ test('change: transfer applies the new store and title when IT completes', async
   assert.equal(out.request.stage, 'closed');
 });
 
+test('change: a mobile number change needs a real number and lands on the person when IT completes', async () => {
+  const p = await people.create({ firstName: 'Cell', lastName: 'Phone', storeId: 'north', department: 'Sales', title: 'Sales Associate', workEmail: 'cphone@bayoudemo.example', status: 'active' }, hr);
+  assert.ok(require('../src/lib/profile').changeTypes.some(c => c.key === 'contact'), 'every profile offers the contact change type');
+  await assert.rejects(workflow.createChange({ personId: p.id, changeTypes: ['contact'], effectiveDate: '2026-12-01', to: { mobile: '0' } }, manager), /mobile number/);
+  const r = await workflow.createChange({ personId: p.id, changeTypes: ['contact'], effectiveDate: '2026-12-01', to: { mobile: '(225) 555-0177' } }, manager);
+  assert.equal(r.change.to.mobile, '+12255550177');
+  let out = await workflow.applyAction(r, 'hr_approve', {}, hr);
+  out = await workflow.applyAction(out.request, 'it_complete', { notes: 'set in Tech Tools' }, it);
+  assert.equal(out.person.mobile, '+12255550177');
+  // A mobile typed on a change that is not a contact change is ignored.
+  const t = await workflow.createChange({ personId: p.id, changeTypes: ['title'], effectiveDate: '2026-12-01', to: { title: 'Sales Manager', mobile: '2255550100' } }, manager);
+  assert.equal(t.change.to.mobile, '');
+});
+
 test('visibility: managers only see their stores; HR and IT see everything', async () => {
   const r = await workflow.createHire({ firstName: 'V', lastName: 'W', mobile: '2255550103', payRate: '$18.00 per hour', payStructure: 'Hourly', storeId: 'north', department: 'Sales', title: 'Sales Associate', managerUpn: 'gm@bayoudemo.example' }, manager);
   assert.equal(workflow.visibleTo(r, manager), true);
