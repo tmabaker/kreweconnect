@@ -146,6 +146,12 @@ test('directory sync adds licensed staff, refreshes them, flags leavers and neve
     r = await sync.sync(true); assert.equal(r.created, 0); assert.equal(r.updated, 0);
     dir[0].jobTitle = 'Sales Manager';
     r = await sync.sync(true); assert.equal(r.updated, 1);
+    // A mobile added in Microsoft 365 after the person was on file reaches the portal; junk does not.
+    dir[0].mobilePhone = '0';
+    r = await sync.sync(true); assert.equal(r.updated, 0);
+    dir[0].mobilePhone = '(225) 555-0142';
+    r = await sync.sync(true); assert.equal(r.updated, 1);
+    assert.equal((await require('../src/lib/people').get(ann.id)).mobile, '+12255550142');
     dir = [];
     r = await sync.sync(true);
     assert.deepEqual(r.missing.map(m => m.workEmail), ['ann@bayoudemo.example']);
