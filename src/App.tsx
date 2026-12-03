@@ -71,6 +71,9 @@ const KreweWorksPage = lazy(() =>
 const KreweAimPage = lazy(() =>
   import("./apps/kreweaim/KreweAimPage").then((m) => ({ default: m.KreweAimPage }))
 );
+const KreweBenchmarkPage = lazy(() =>
+  import("./apps/krewebenchmark/KreweBenchmarkPage").then((m) => ({ default: m.KreweBenchmarkPage }))
+);
 const AssembledPolicyPage = lazy(() =>
   import("./apps/governance/AssembledPolicyPage").then((m) => ({ default: m.AssembledPolicyPage }))
 );
@@ -128,6 +131,8 @@ function App() {
                 <Route path="/kreweworks" element={<KreweWorksPage />} />
                 {/* KreweAIM — client-reachable; members are scoped to the caller. */}
                 <Route path="/kreweaim" element={<KreweAimPage />} />
+                {/* KreweBenchmark — client-reachable by invitation only; the API decides from the caller's token. */}
+                <Route path="/krewebenchmark" element={<KreweBenchmarkPage />} />
               </Route>
               {/* Each app has its own address. Links from before that keep working. */}
               <Route path="/kreweconnect/kreweaim" element={<MovedTo from="/kreweconnect/kreweaim" to="/kreweaim" />} />
