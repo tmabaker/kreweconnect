@@ -35,6 +35,8 @@ import {
 import { TenantSwitcher } from "../../components/TenantSwitcher";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Fleur } from "./AimMark";
+import { BenchmarkGlyph } from "./BenchmarkMark";
+import { useBenchmarkInvited } from "../hooks/useBenchmarkInvited";
 import { useTenantContext } from "../hooks/useTenantContext";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { detectUserTenantContext } from "../../services/tenantService";
@@ -166,6 +168,15 @@ function FleurIcon() {
   );
 }
 
+// The KreweBenchmark bars, sized like the Fluent icons beside it.
+function BenchmarkIcon() {
+  return (
+    <span style={{ width: 24, height: 24, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+      <BenchmarkGlyph size={20} />
+    </span>
+  );
+}
+
 const navItems = [
   { path: "/kreweconnect", label: "Dashboard", icon: <Home24Regular />, section: null, mspOnly: true },
   // KreweAIM first: a personal page every user can open (each sees only their own status).
@@ -181,6 +192,8 @@ const navItems = [
   { path: "/krewegovernance/clients", label: "Clients", icon: <Building24Regular />, section: null, indent: true },
   // KreweWorks: each client's portal is its own site; clients see only theirs.
   { path: "/kreweworks", label: "Employee Portal", icon: <PeopleTeam24Regular />, section: "KreweWorks" },
+  // KreweBenchmark: invitation only. Clients see it in the menu once NOIT invites them.
+  { path: "/krewebenchmark", label: "True Cost", icon: <BenchmarkIcon />, section: "KreweBenchmark", invitedOnly: true },
   { path: "/settings", label: "Settings", icon: <Settings24Regular />, section: null, mspOnly: true },
 ];
 
@@ -195,6 +208,7 @@ export function AppShell() {
   const { selectedTenant, setSelectedTenant } = useTenantContext();
   const userContext = detectUserTenantContext();
   const isMobile = useIsMobile();
+  const benchmarkInvited = useBenchmarkInvited(userContext.isMspAdmin);
   // Desktop: collapse to an icon rail, remembered per browser.
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -262,7 +276,7 @@ export function AppShell() {
               NOIT Client Tools
             </Text>
             <Text size={200} style={{ display: "block", marginTop: "-2px" }}>
-              KreweAIM · KreweConnect · KreweReview · KreweWorks
+              KreweAIM · KreweConnect · KreweReview · KreweWorks · KreweBenchmark
             </Text>
           </div>}
         </div>
@@ -270,6 +284,7 @@ export function AppShell() {
         <nav className={styles.nav}>
           {navItems
             .filter((item) => userContext.isMspAdmin || !(item as any).mspOnly)
+            .filter((item) => userContext.isMspAdmin || !(item as any).invitedOnly || benchmarkInvited)
             .map((item) => {
             const isActive =
               item.path === "/kreweconnect"
