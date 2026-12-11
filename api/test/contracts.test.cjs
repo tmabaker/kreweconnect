@@ -399,6 +399,22 @@ test('clients are isolated and read only', async () => {
     body: { ...base, location: 'Volvo - Baton Rouge', department: 'Sales' },
   });
 
+  // Not admitted yet: every KreweReview read is closed to the client.
+  delete process.env.KREWEREVIEW_CLIENT_ACCESS;
+  const blocked = await call('tenants/{tenantId}/contracts', { caller: fhUser, params: { tenantId: FH } });
+  assert.equal(blocked.status, 403);
+  const blockedOne = await call('tenants/{tenantId}/contracts/{contractId}', { caller: fhUser, params: { tenantId: FH, contractId: id } });
+  assert.equal(blockedOne.status, 403);
+  const blockedList = await call('tenants/{tenantId}/contract-picklist', { caller: fhUser, params: { tenantId: FH } });
+  assert.equal(blockedList.status, 403);
+  const blockedDoc = await call('tenants/{tenantId}/contracts/{contractId}/documents/{fileId}', { caller: fhUser, params: { tenantId: FH, contractId: id, fileId: 'x' } });
+  assert.equal(blockedDoc.status, 403);
+  // Admitting someone else in the tenant does not admit this user.
+  process.env.KREWEREVIEW_CLIENT_ACCESS = JSON.stringify({ [FH]: ['someone@fh.test'] });
+  assert.equal((await call('tenants/{tenantId}/contracts', { caller: fhUser, params: { tenantId: FH } })).status, 403);
+
+  // Admitted by UPN (case-insensitive): own-tenant reads open, isolation still holds.
+  process.env.KREWEREVIEW_CLIENT_ACCESS = JSON.stringify({ [FH]: ['PAT@fh.test'] });
   const own = await call('tenants/{tenantId}/contracts', { caller: fhUser, params: { tenantId: FH } });
   assert.equal(own.status, 200);
   assert.ok(own.body.contracts.every((c) => c.tenantId === FH));
@@ -433,6 +449,7 @@ test('clients are isolated and read only', async () => {
   const staffAll = await call('tenants/{tenantId}/contracts', { params: { tenantId: 'all' } });
   assert.ok(staffAll.body.contracts.some((c) => c.tenantId === GEAUX));
   assert.ok(staffAll.body.contracts.some((c) => c.tenantId === FH));
+  delete process.env.KREWEREVIEW_CLIENT_ACCESS;
 });
 
 test('NOIT staff can replace a tenant pick list', async () => {

@@ -66,6 +66,16 @@ export const config = {
     return out;
   },
   /**
+   * Client users admitted to KreweReview. Clients are blocked from every
+   * KreweReview route, reads included, until NOIT admits them here. Configure
+   * via the KREWEREVIEW_CLIENT_ACCESS app setting, same shape as
+   * CLIENT_USER_ALLOWLIST: { "<tenantId>": ["<oid>", "user@client.com"] }.
+   * Matching is case-insensitive. Default: empty (no client user admitted).
+   */
+  get krewereviewClientAccess(): Map<string, Set<string>> {
+    return parseTenantUserMap(process.env.KREWEREVIEW_CLIENT_ACCESS);
+  },
+  /**
    * Client tenants to merge in the MSP "all clients" view. Configure via the
    * CLIENT_TENANTS app setting (JSON array of {id,name}); defaults to the pilot
    * tenant. Tenants that haven't consented are skipped gracefully at fetch time.
@@ -334,3 +344,29 @@ export function buildConsentUrl(tenantId: string): string {
   });
   return `https://login.microsoftonline.com/${tenantId}/adminconsent?${params.toString()}`;
 }
+
+/** Parse a { "<tenantId>": ["<oid or upn>", ...] } setting; malformed or absent means empty. */
+function parseTenantUserMap(raw: string | undefined): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  if (!raw) return out;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [tenantId, users] of Object.entries(parsed)) {
+        if (!Array.isArray(users)) continue;
+        out.set(
+          tenantId.toLowerCase(),
+          new Set(
+            users
+              .filter((u): u is string => typeof u === "string" && u.trim() !== "")
+              .map((u) => u.trim().toLowerCase())
+          )
+        );
+      }
+    }
+  } catch {
+    // malformed setting: treat as empty, so access stays closed
+  }
+  return out;
+}
+
