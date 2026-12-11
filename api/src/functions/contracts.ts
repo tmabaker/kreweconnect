@@ -2,7 +2,9 @@
  * KreweReview (contract lifecycle) routes.
  *
  * Reads follow the normal tenant isolation: a client sees only its own
- * tenant, NOIT staff see any tenant or "all". Every write (create, edit,
+ * tenant, NOIT staff see any tenant or "all". A client user must also be
+ * admitted (KREWEREVIEW_CLIENT_ACCESS) before any read; until then every
+ * KreweReview route answers 403 for them. Every write (create, edit,
  * upload, renew, archive, delete, pick list changes) is NOIT staff only and
  * targets one concrete tenant.
  */
@@ -43,6 +45,18 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 function displayName(tenantId: string): string {
   if (tenantId.toLowerCase() === config.mspTenantId.toLowerCase()) return "NOIT Group";
   return tenantName(tenantId);
+}
+
+/** Clients are blocked from KreweReview, reads included, until NOIT admits them. */
+function requireReviewAdmission(caller: CallerContext, tenantId: string): void {
+  if (caller.isMspAdmin) return;
+  const admitted = config.krewereviewClientAccess.get(tenantId.toLowerCase());
+  const ids = [caller.userObjectId, caller.userPrincipalName]
+    .filter((v): v is string => typeof v === "string" && v !== "")
+    .map((v) => v.toLowerCase());
+  if (!admitted || !ids.some((id) => admitted.has(id))) {
+    throw new AuthError("KreweReview is not enabled for your account. Ask NOIT Group for access.", 403);
+  }
 }
 
 /** Same rule as withMspWriteAuth, for routes that mix reads and writes. */
@@ -136,7 +150,8 @@ app.http("contractsDocument", {
   methods: ["GET", "OPTIONS"],
   authLevel: "anonymous",
   route: "tenants/{tenantId}/contracts/{contractId}/documents/{fileId}",
-  handler: withAuth(async (request, _caller, tenantId) => {
+  handler: withAuth(async (request, caller, tenantId) => {
+    requireReviewAdmission(caller, tenantId);
     if (tenantId === "all") throw new BadRequestError("Open a document from its own tenant.");
     const { record } = await getContract(tenantId, request.params.contractId);
     const doc = record.documents.find((d) => d.id === request.params.fileId);
@@ -161,6 +176,7 @@ app.http("contractsPicklist", {
   authLevel: "anonymous",
   route: "tenants/{tenantId}/contract-picklist",
   handler: withAuth(async (request, caller, tenantId) => {
+    requireReviewAdmission(caller, tenantId);
     if (tenantId === "all") throw new BadRequestError("Pick lists belong to one tenant.");
     if (request.method === "GET") {
       return { status: 200, jsonBody: await resolvePicklist(tenantId) };
@@ -282,6 +298,7 @@ app.http("contracts", {
   authLevel: "anonymous",
   route: "tenants/{tenantId}/contracts",
   handler: withAuth(async (request, caller, tenantId) => {
+    requireReviewAdmission(caller, tenantId);
     if (request.method === "GET") return listContractsHandler(request, caller, tenantId);
     requireMspWrite(caller, tenantId);
     return createContractHandler(request, caller, tenantId);
@@ -293,6 +310,7 @@ app.http("contract", {
   authLevel: "anonymous",
   route: "tenants/{tenantId}/contracts/{contractId}",
   handler: withAuth(async (request, caller, tenantId) => {
+    requireReviewAdmission(caller, tenantId);
     if (request.method === "GET") return getContractHandler(request, caller, tenantId);
     requireMspWrite(caller, tenantId);
     const { record, etag } = await getContract(tenantId, request.params.contractId);
