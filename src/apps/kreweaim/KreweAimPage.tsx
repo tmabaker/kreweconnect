@@ -27,7 +27,7 @@ import {
 } from "@fluentui/react-icons";
 import { isDemoMode } from "../../shared/auth/demoMode";
 import { Fleur } from "../../shared/components/AimMark";
-import { AccessRequestText } from "../../shared/components/NoAccessNotice";
+import { NotProvisionedNotice } from "../../shared/components/NotProvisionedNotice";
 import {
   askCoach,
   fetchMyAim,
@@ -239,7 +239,7 @@ export function KreweAimPage() {
     return (
       <div className={styles.page}>
         {header}
-        {statusCard(false, "You're not enrolled yet", <AccessRequestText fallback="KreweAIM is assigned by your IT admin or NOIT Group. Ask them if you would like to join." />)}
+        <NotProvisionedNotice module="kreweaim" title="" />
       </div>
     );
   }

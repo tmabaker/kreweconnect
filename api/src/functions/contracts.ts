@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { app, type HttpRequest } from "@azure/functions";
 import { AuthError, type CallerContext } from "../lib/authMiddleware";
 import { config } from "../lib/config";
+import { isReviewAdmitted } from "../lib/moduleAccess";
 import {
   BadRequestError,
   ConflictError,
@@ -49,13 +50,8 @@ function displayName(tenantId: string): string {
 
 /** Clients are blocked from KreweReview, reads included, until NOIT admits them. */
 function requireReviewAdmission(caller: CallerContext, tenantId: string): void {
-  if (caller.isMspAdmin) return;
-  const admitted = config.krewereviewClientAccess.get(tenantId.toLowerCase());
-  const ids = [caller.userObjectId, caller.userPrincipalName]
-    .filter((v): v is string => typeof v === "string" && v !== "")
-    .map((v) => v.toLowerCase());
-  if (!admitted || !ids.some((id) => admitted.has(id))) {
-    throw new AuthError("KreweReview is not enabled for your account. Ask NOIT Group for access.", 403);
+  if (!isReviewAdmitted(caller, tenantId)) {
+    throw new AuthError("KreweReview is not provisioned for your account. Ask NOIT Group to provision it.", 403);
   }
 }
 

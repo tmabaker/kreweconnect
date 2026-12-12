@@ -34,7 +34,7 @@ import {
   Checkmark24Regular,
 } from "@fluentui/react-icons";
 import { isDemoMode } from "../../shared/auth/demoMode";
-import { AccessRequestText } from "../../shared/components/NoAccessNotice";
+import { NotProvisionedNotice } from "../../shared/components/NotProvisionedNotice";
 import { BenchmarkMark } from "../../shared/components/BenchmarkMark";
 import { useTenantContext } from "../../shared/hooks/useTenantContext";
 import {
@@ -47,6 +47,7 @@ import {
   publishBenchmark,
   revokeBenchmarkInvite,
   withdrawBenchmark,
+  withHardware,
   type Benchmark,
   type BenchmarkClientStatus,
   type BenchmarkGroup,
@@ -133,14 +134,15 @@ function CostMix({ b }: { b: Benchmark }) {
   );
 }
 
-function Calculator({ b }: { b: Benchmark }) {
+function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
   const s = useStyles();
   const biggest = useMemo(() => [...b.roles].sort((x, y) => y.people - x.people)[0], [b]);
   const [roleName, setRoleName] = useState(biggest.role);
   const [headcount, setHeadcount] = useState("1");
-  const [hardware, setHardware] = useState(false);
+  const [hardware, setHardware] = useState(equipment);
   const [platforms, setPlatforms] = useState(b.assumptions.includePlatforms);
   useEffect(() => setRoleName(biggest.role), [biggest]);
+  useEffect(() => setHardware(equipment), [equipment]);
   const role = b.roles.find((r) => r.role === roleName) ?? biggest;
   const n = Math.max(0, Math.min(10000, parseInt(headcount, 10) || 0));
   const out = calculate(b, role, { headcount: n, includeHardware: hardware, includePlatforms: platforms });
@@ -257,7 +259,7 @@ function GroupTable({ rows, label }: { rows: BenchmarkGroup[]; label: string }) 
   );
 }
 
-function Breakdown({ b }: { b: Benchmark }) {
+function Breakdown({ b, equipment }: { b: Benchmark; equipment: boolean }) {
   const s = useStyles();
   const [tab, setTab] = useState<"roles" | "departments" | "locations" | "platforms">("roles");
   const roles = useMemo(() => [...b.roles].sort((x, y) => y.fullyLoadedMonthly * y.people - x.fullyLoadedMonthly * x.people), [b]);
@@ -303,7 +305,16 @@ function Breakdown({ b }: { b: Benchmark }) {
         </div>
       )}
       {tab === "departments" && <GroupTable rows={b.departments} label="Department" />}
-      {tab === "locations" && <GroupTable rows={b.locations} label="Location" />}
+      {tab === "locations" && (
+        <>
+          {equipment && (
+            <Text size={200} className={s.muted}>
+              Location figures are shown as measured, without equipment. Roles, departments and the totals above include it.
+            </Text>
+          )}
+          <GroupTable rows={b.locations} label="Location" />
+        </>
+      )}
       {tab === "platforms" && (
         <div className={s.tableWrap}>
           <Text className={s.muted}>Company-wide costs that are not tied to one seat, spread evenly per person in the fully loaded figures.</Text>
@@ -331,23 +342,39 @@ function Breakdown({ b }: { b: Benchmark }) {
   );
 }
 
-export function BenchmarkView({ b }: { b: Benchmark }) {
+export function BenchmarkView({ b: published }: { b: Benchmark }) {
   const s = useStyles();
+  // Equipment is a switch by design: NOIT sets each client's default when it
+  // publishes, and anyone viewing can turn it on or off for the whole page.
+  const [equipment, setEquipment] = useState(published.assumptions.includeHardware === true);
+  useEffect(() => setEquipment(published.assumptions.includeHardware === true), [published]);
+  const b = useMemo(() => withHardware(published, equipment), [published, equipment]);
   const pending = b.platforms.some((p) => p.pending);
+  const kitsPending = b.roles.some((r) => r.kitUpfront > 0 && !r.kitPriceComplete);
   return (
     <>
+      <div className={s.row}>
+        <Switch
+          checked={equipment}
+          onChange={(_, d) => setEquipment(d.checked)}
+          label={equipment ? "Equipment included, spread over its life" : "Equipment not included"}
+        />
+        {equipment && kitsPending && (
+          <Badge appearance="tint" color="warning">Some kit prices are still pending</Badge>
+        )}
+      </div>
       <div className={s.tiles}>
         <Tile label="True cost per person" value={usd(b.totals.perPersonMonthly)} note="per month, fully loaded" accent />
         <Tile label="Monthly technology spend" value={usd(b.totals.monthly, false)} note={`${b.totals.people} people`} />
         <Tile label="Annual" value={usd(b.totals.annual, false)} />
         <Tile label="Roles measured" value={String(b.roles.length)} note={`${b.departments.length} departments`} />
       </div>
-      <Calculator b={b} />
+      <Calculator b={published} equipment={equipment} />
       <CostMix b={b} />
-      <Breakdown b={b} />
+      <Breakdown b={b} equipment={equipment} />
       <Text size={200} className={s.muted}>
         Measured {longDate(b.measuredOn)} from licenses, devices, support tickets and invoices. Support is priced at{" "}
-        {usd(b.assumptions.supportRate, false)} an hour; equipment is spread over {b.assumptions.hardwareLifeMonths} months.
+        {usd(b.assumptions.supportRate, false)} an hour; equipment, when included, is spread over {b.assumptions.hardwareLifeMonths} months.
         {pending ? " Some company platforms are still waiting on documents, so the fully loaded figures will rise when they arrive." : ""}
       </Text>
     </>
@@ -471,6 +498,19 @@ function AdminPanel({ tenantId, tenantName }: { tenantId: string; tenantName: st
           </Text>
         ) : (
           <Text className={s.muted}>Nothing published yet. Invited people see a "being prepared" note until you publish.</Text>
+        )}
+        {b && (
+          <Switch
+            checked={b.assumptions.includeHardware === true}
+            disabled={busy}
+            onChange={(_, d) =>
+              run(
+                () => publishBenchmark(tenantId, { ...b, assumptions: { ...b.assumptions, includeHardware: d.checked } }),
+                d.checked ? "Equipment now counts by default for this client." : "Equipment is now left out by default for this client."
+              )
+            }
+            label="Count equipment by default for this client (viewers can still switch it)"
+          />
         )}
         <Text size={200} className={s.muted}>
           Build the file with noit-client-tools <code>tools/truecost/publish_benchmark.py</code> from the recalculated TrueCost workbook.
@@ -625,20 +665,7 @@ export function KreweBenchmarkPage() {
     return (
       <div className={s.page}>
         <Header />
-        <Card>
-          <div className={s.row} style={{ alignItems: "flex-start" }}>
-            <LockClosed24Regular style={{ color: tokens.colorNeutralForeground3, flexShrink: 0 }} />
-            <div>
-              <Text weight="semibold" size={500} style={{ display: "block" }}>
-                KreweBenchmark is by invitation
-              </Text>
-              <Text size={300}>
-                Your company's benchmark shows what each role costs in technology, so NOIT shares it only with the people your leadership names.{" "}
-                <AccessRequestText fallback="To request an invitation, contact NOIT Group." />
-              </Text>
-            </div>
-          </div>
-        </Card>
+        <NotProvisionedNotice module="krewebenchmark" title="" />
       </div>
     );
   }

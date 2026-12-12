@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate, DEMO_BENCHMARK } from "./benchmarkModel";
+import { calculate, DEMO_BENCHMARK, withHardware } from "./benchmarkModel";
 
 const b = DEMO_BENCHMARK;
 const pm = b.roles[0]; // software 74, support 100, kit 2450
@@ -35,3 +35,23 @@ describe("KreweBenchmark calculator", () => {
     expect(b.costMix.reduce((a, c) => a + c.monthly, 0)).toBeCloseTo(b.totals.monthly, 1);
   });
 });
+
+describe("KreweBenchmark equipment switch", () => {
+  it("leaves the published figures alone when equipment is off", () => {
+    const off = withHardware(b, false);
+    expect(off.totals.monthly).toBe(b.totals.monthly);
+    expect(off.roles[0].fullyLoadedMonthly).toBe(b.roles[0].fullyLoadedMonthly);
+  });
+
+  it("adds every role's kit over its life to roles, departments, totals and the mix", () => {
+    const on = withHardware(b, true);
+    const hw = b.roles.reduce((a, r) => a + (r.kitUpfront / 36) * r.people, 0);
+    expect(on.totals.monthly).toBeCloseTo(b.totals.monthly + hw, 2);
+    expect(on.totals.annual).toBeCloseTo(on.totals.monthly * 12, 2);
+    expect(on.roles[0].fullyLoadedMonthly).toBeCloseTo(b.roles[0].fullyLoadedMonthly + 2450 / 36, 2);
+    expect(on.departments.reduce((a, g) => a + g.monthly, 0)).toBeCloseTo(on.totals.monthly, 1);
+    expect(on.costMix.reduce((a, c) => a + c.monthly, 0)).toBeCloseTo(on.totals.monthly, 1);
+    expect(on.costMix.some((c) => c.name === "Equipment")).toBe(true);
+  });
+});
+

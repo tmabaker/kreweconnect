@@ -72,6 +72,7 @@ export interface Benchmark {
     hardwareSalesTax: number;
     includeSupport: boolean;
     includePlatforms: boolean;
+    includeHardware: boolean;
   };
   totals: { people: number; monthly: number; annual: number; perPersonMonthly: number; platformsPerPersonMonthly: number };
   costMix: Array<{ name: string; monthly: number }>;
@@ -181,6 +182,7 @@ export function validateBenchmark(input: unknown, tenantId: string): Benchmark {
       hardwareSalesTax: num(a.hardwareSalesTax ?? 0, "assumptions.hardwareSalesTax"),
       includeSupport: a.includeSupport !== false,
       includePlatforms: a.includePlatforms !== false,
+      includeHardware: a.includeHardware === true,
     },
     totals: {
       people: num(t.people, "totals.people"),
