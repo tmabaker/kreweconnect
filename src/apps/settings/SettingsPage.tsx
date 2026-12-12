@@ -16,6 +16,7 @@ import {
   Info24Regular,
 } from "@fluentui/react-icons";
 import { CustomFieldsManager } from "./CustomFieldsManager";
+import { ModuleRequestsCard } from "./ModuleRequestsCard";
 
 const useStyles = makeStyles({
   page: {
@@ -106,6 +107,11 @@ export function SettingsPage() {
           Manage NOIT staff access, assign roles (Admin, Staff, ReadOnly), and configure
           per-user tenant access.
         </Body1>
+      </Card>
+
+      {/* Client requests to purchase and provision a module */}
+      <Card className={styles.section}>
+        <ModuleRequestsCard />
       </Card>
 
       {/* Custom Fields Management */}

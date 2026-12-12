@@ -31,12 +31,13 @@ import {
   Building24Regular,
   PeopleTeam24Regular,
   Navigation24Regular,
+  LockClosed16Regular,
 } from "@fluentui/react-icons";
 import { TenantSwitcher } from "../../components/TenantSwitcher";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Fleur } from "./AimMark";
 import { BenchmarkGlyph } from "./BenchmarkMark";
-import { useBenchmarkInvited } from "../hooks/useBenchmarkInvited";
+import { useModuleAccess } from "../hooks/useModuleAccess";
 import { useTenantContext } from "../hooks/useTenantContext";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { detectUserTenantContext } from "../../services/tenantService";
@@ -180,20 +181,21 @@ function BenchmarkIcon() {
 const navItems = [
   { path: "/kreweconnect", label: "Dashboard", icon: <Home24Regular />, section: null, mspOnly: true },
   // KreweAIM first: a personal page every user can open (each sees only their own status).
-  { path: "/kreweaim", label: "AI Mastery", icon: <FleurIcon />, section: "KreweAIM" },
+  { path: "/kreweaim", label: "AI Mastery", icon: <FleurIcon />, section: "KreweAIM", module: "kreweaim" },
   { path: "/kreweconnect/directory", label: "Directory", icon: <People24Regular />, section: "KreweConnect" },
   { path: "/kreweconnect/org-chart", label: "Org Chart", icon: <Organization24Regular />, section: null, indent: true },
-  { path: "/krewereview", label: "Dashboard", icon: <Gavel24Regular />, section: "KreweReview", mspOnly: true },
+  { path: "/krewereview", label: "Dashboard", icon: <Gavel24Regular />, section: "KreweReview", module: "krewereview" },
   { path: "/krewereview/all", label: "All Contracts", icon: <DocumentText24Regular />, section: null, indent: true, mspOnly: true },
   { path: "/krewereview/renewals", label: "Renewals", icon: <CalendarClock24Regular />, section: null, indent: true, mspOnly: true },
-  // Governance: clients keep the "Clients" entry — it routes them straight to
-  // their own company (wizard answers + assembled policies).
-  { path: "/krewegovernance", label: "Policy Library", icon: <ShieldTask24Regular />, section: "KREWE Governance", mspOnly: true },
-  { path: "/krewegovernance/clients", label: "Clients", icon: <Building24Regular />, section: null, indent: true },
+  // Governance: NOIT gets the library and every client; a client gets one entry
+  // for their own company's policies (wizard answers + assembled policies).
+  { path: "/krewegovernance", label: "Policy Library", icon: <ShieldTask24Regular />, section: "KreweGovernance", mspOnly: true },
+  { path: "/krewegovernance/clients", label: "Clients", icon: <Building24Regular />, section: null, indent: true, mspOnly: true },
+  { path: "/krewegovernance/clients", label: "Our Policies", icon: <ShieldTask24Regular />, section: "KreweGovernance", clientOnly: true, module: "krewegovernance" },
   // KreweWorks: each client's portal is its own site; clients see only theirs.
-  { path: "/kreweworks", label: "Employee Portal", icon: <PeopleTeam24Regular />, section: "KreweWorks" },
-  // KreweBenchmark: invitation only. Clients see it in the menu once NOIT invites them.
-  { path: "/krewebenchmark", label: "True Cost", icon: <BenchmarkIcon />, section: "KreweBenchmark", invitedOnly: true },
+  { path: "/kreweworks", label: "Employee Portal", icon: <PeopleTeam24Regular />, section: "KreweWorks", module: "kreweworks" },
+  // KreweBenchmark: shown to everyone; opens for clients NOIT has invited.
+  { path: "/krewebenchmark", label: "True Cost", icon: <BenchmarkIcon />, section: "KreweBenchmark", module: "krewebenchmark" },
   { path: "/settings", label: "Settings", icon: <Settings24Regular />, section: null, mspOnly: true },
 ];
 
@@ -208,7 +210,8 @@ export function AppShell() {
   const { selectedTenant, setSelectedTenant } = useTenantContext();
   const userContext = detectUserTenantContext();
   const isMobile = useIsMobile();
-  const benchmarkInvited = useBenchmarkInvited(userContext.isMspAdmin);
+  // Every module shows for everyone; a lock marks the ones not provisioned for this client.
+  const { access: moduleAccess } = useModuleAccess();
   // Desktop: collapse to an icon rail, remembered per browser.
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -284,8 +287,11 @@ export function AppShell() {
         <nav className={styles.nav}>
           {navItems
             .filter((item) => userContext.isMspAdmin || !(item as any).mspOnly)
-            .filter((item) => userContext.isMspAdmin || !(item as any).invitedOnly || benchmarkInvited)
+            .filter((item) => !userContext.isMspAdmin || !(item as any).clientOnly)
             .map((item) => {
+            const mod = (item as any).module as string | undefined;
+            const locked =
+              !userContext.isMspAdmin && !!mod && !!moduleAccess && (moduleAccess.provisioned as Record<string, boolean | undefined>)[mod] === false;
             const isActive =
               item.path === "/kreweconnect"
                 ? location.pathname.replace(/\/$/, "") === "/kreweconnect"
@@ -297,7 +303,7 @@ export function AppShell() {
                     : location.pathname.startsWith(item.path);
 
             return (
-              <div key={item.path}>
+              <div key={`${item.path}|${item.label}`}>
                 {showLabels && (item as any).section && (
                   <Text
                     size={200}
@@ -318,10 +324,17 @@ export function AppShell() {
                   className={`${styles.navItem} ${isActive ? styles.navItemActive : ""}`}
                   onClick={() => navigate(item.path)}
                   style={showLabels && (item as any).indent ? { paddingLeft: "24px" } : undefined}
-                  title={showLabels ? undefined : (item as any).section ? `${(item as any).section} · ${item.label}` : item.label}
+                  title={
+                    locked
+                      ? `${(item as any).section ?? item.label}: not provisioned yet`
+                      : showLabels ? undefined : (item as any).section ? `${(item as any).section} · ${item.label}` : item.label
+                  }
                 >
                   {item.icon}
                   {showLabels && <Text size={300}>{item.label}</Text>}
+                  {locked && showLabels && (
+                    <LockClosed16Regular aria-label="Not provisioned" style={{ marginLeft: "auto", color: "#D4A843" }} />
+                  )}
                 </div>
               </div>
             );

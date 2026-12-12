@@ -46,6 +46,8 @@ export interface Benchmark {
     hardwareSalesTax: number;
     includeSupport: boolean;
     includePlatforms: boolean;
+    /** NOIT's default for this client: whether equipment is counted. The page switch starts here. */
+    includeHardware?: boolean;
   };
   totals: { people: number; monthly: number; annual: number; perPersonMonthly: number; platformsPerPersonMonthly: number };
   costMix: Array<{ name: string; monthly: number }>;
@@ -106,6 +108,50 @@ export function calculate(b: Benchmark, role: BenchmarkRole, o: CalcOptions): Ca
   };
 }
 
+// ─── Equipment on or off, page wide ────────────────────────────────
+
+/** Equipment cost per person per month for a role, spread over the kit's life. */
+export function hardwareMonthly(b: Benchmark, role: BenchmarkRole): number {
+  return role.kitUpfront / (b.assumptions.hardwareLifeMonths || 36);
+}
+
+/**
+ * The benchmark with equipment counted in (on) or left out (off). Published
+ * figures never include equipment, so "off" returns them unchanged and "on"
+ * adds each role's kit over its life to the role, department and company
+ * totals and to the cost mix. Locations are published as measured and have no
+ * role mapping, so they stay as they are; `locationsIncludeHardware` says so.
+ */
+export function withHardware(b: Benchmark, on: boolean): Benchmark & { locationsIncludeHardware: boolean } {
+  if (!on) return { ...b, locationsIncludeHardware: false };
+  const roles = b.roles.map((r) => {
+    const hw = hardwareMonthly(b, r);
+    return { ...r, trueCostMonthly: r.trueCostMonthly + hw, fullyLoadedMonthly: r.fullyLoadedMonthly + hw };
+  });
+  const hwByDept = new Map<string, number>();
+  let hwTotal = 0;
+  for (const r of b.roles) {
+    const add = hardwareMonthly(b, r) * r.people;
+    hwTotal += add;
+    const key = r.department || "Unassigned";
+    hwByDept.set(key, (hwByDept.get(key) ?? 0) + add);
+  }
+  const departments = b.departments.map((g) => {
+    const monthly = g.monthly + (hwByDept.get(g.name) ?? 0);
+    return { ...g, monthly, perPersonMonthly: g.people ? monthly / g.people : 0 };
+  });
+  const monthly = b.totals.monthly + hwTotal;
+  const people = b.totals.people;
+  return {
+    ...b,
+    roles,
+    departments,
+    totals: { ...b.totals, monthly, annual: monthly * 12, perPersonMonthly: people ? monthly / people : 0 },
+    costMix: hwTotal > 0 ? [...b.costMix, { name: "Equipment", monthly: hwTotal }] : b.costMix,
+    locationsIncludeHardware: false,
+  };
+}
+
 // ─── Demo mode sample (made-up company, for previews only) ─────────
 
 export const DEMO_BENCHMARK: Benchmark = {
@@ -114,7 +160,7 @@ export const DEMO_BENCHMARK: Benchmark = {
   tenantId: "00000000-0000-0000-0000-000000000000",
   measuredOn: "2026-11-19",
   currency: "USD",
-  assumptions: { supportRate: 125, hardwareLifeMonths: 36, hardwareSalesTax: 0, includeSupport: true, includePlatforms: true },
+  assumptions: { supportRate: 125, hardwareLifeMonths: 36, hardwareSalesTax: 0, includeSupport: true, includePlatforms: true, includeHardware: false },
   totals: { people: 24, monthly: 3950, annual: 47400, perPersonMonthly: 164.58, platformsPerPersonMonthly: 31.25 },
   costMix: [
     { name: "Support", monthly: 1900 },

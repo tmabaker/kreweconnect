@@ -5,7 +5,8 @@ import {
   FluentProvider,
   webDarkTheme,
 } from "@fluentui/react-components";
-import { AuthProvider, RequireAuth, MspAdminRoute } from "./shared/auth";
+import { AuthProvider, RequireAuth, MspAdminRoute, ModuleGate } from "./shared/auth";
+import { detectUserTenantContext } from "./services/tenantService";
 import { AppShell } from "./shared/components/AppShell";
 import { ErrorBoundary } from "./shared/components/ErrorBoundary";
 import { TenantProvider } from "./shared/hooks/useTenantContext";
@@ -87,6 +88,16 @@ function MovedTo({ from, to }: { from: string; to: string }) {
   return <Navigate to={`${to}${pathname.slice(from.length)}${search}${hash}`} replace />;
 }
 
+/** KreweGovernance home: NOIT staff get the policy library; a provisioned client goes to their own company. */
+function GovernanceHome() {
+  if (detectUserTenantContext().isMspAdmin) return <GovernancePage />;
+  return (
+    <ModuleGate module="krewegovernance">
+      <Navigate to="/krewegovernance/clients" replace />
+    </ModuleGate>
+  );
+}
+
 function App() {
   return (
     <FluentProvider theme={theme} style={{ height: "100vh" }}>
@@ -103,31 +114,32 @@ function App() {
                 <Route path="/kreweconnect/directory" element={<DirectoryPage />} />
                 <Route path="/kreweconnect/directory/:id" element={<EmployeeDetailPage />} />
                 <Route path="/kreweconnect/org-chart" element={<OrgChartPage />} />
-                {/* KreweReview / Contracts + Settings — MSP-admin only. */}
+                {/* KreweReview: every client sees it in the menu; reading needs NOIT to
+                    provision them (KREWEREVIEW_CLIENT_ACCESS), writing is NOIT only. */}
                 <Route element={<CompactArea><Outlet /></CompactArea>}>
-                  <Route path="/krewereview" element={<MspAdminRoute area="KreweReview"><ContractsPage /></MspAdminRoute>} />
-                  <Route path="/krewereview/all" element={<MspAdminRoute area="KreweReview"><ContractListPage /></MspAdminRoute>} />
+                  <Route path="/krewereview" element={<ModuleGate module="krewereview"><ContractsPage /></ModuleGate>} />
+                  <Route path="/krewereview/all" element={<ModuleGate module="krewereview"><ContractListPage /></ModuleGate>} />
                   <Route path="/krewereview/new" element={<MspAdminRoute area="KreweReview"><ContractFormPage mode="new" /></MspAdminRoute>} />
-                  <Route path="/krewereview/renewals" element={<MspAdminRoute area="KreweReview"><RenewalsPage /></MspAdminRoute>} />
+                  <Route path="/krewereview/renewals" element={<ModuleGate module="krewereview"><RenewalsPage /></ModuleGate>} />
                   <Route path="/krewereview/lists" element={<MspAdminRoute area="KreweReview"><PicklistsPage /></MspAdminRoute>} />
-                  <Route path="/krewereview/:tenantId/:id" element={<MspAdminRoute area="KreweReview"><ContractDetailPage /></MspAdminRoute>} />
+                  <Route path="/krewereview/:tenantId/:id" element={<ModuleGate module="krewereview"><ContractDetailPage /></ModuleGate>} />
                   <Route path="/krewereview/:tenantId/:id/edit" element={<MspAdminRoute area="KreweReview"><ContractFormPage mode="edit" /></MspAdminRoute>} />
                   <Route path="/krewereview/:tenantId/:id/renew" element={<MspAdminRoute area="KreweReview"><ContractFormPage mode="renew" /></MspAdminRoute>} />
                   <Route path="/krewereview/:tenantId/:id/amend" element={<MspAdminRoute area="KreweReview"><ContractFormPage mode="amend" /></MspAdminRoute>} />
                 </Route>
                 <Route path="/settings" element={<MspAdminRoute area="Settings"><SettingsPage /></MspAdminRoute>} />
-                {/* KREWE Governance — library management is MSP-only; the wizard,
-                    client profile, and assembled viewer are client-reachable
-                    (the API scopes them to the caller's own company). */}
-                <Route path="/krewegovernance" element={<MspAdminRoute area="KREWE Governance"><GovernancePage /></MspAdminRoute>} />
+                {/* KreweGovernance: library management is MSP-only; the wizard, client
+                    profile and assembled viewer open for a client the governance API has
+                    provisioned (it scopes them to the caller's own company). */}
+                <Route path="/krewegovernance" element={<GovernanceHome />} />
                 <Route path="/krewegovernance/policies/new" element={<MspAdminRoute area="KREWE Governance"><PolicyFormPage /></MspAdminRoute>} />
                 <Route path="/krewegovernance/policies/:id" element={<MspAdminRoute area="KREWE Governance"><PolicyDetailPage /></MspAdminRoute>} />
                 <Route path="/krewegovernance/policies/:id/edit" element={<MspAdminRoute area="KREWE Governance"><PolicyFormPage /></MspAdminRoute>} />
                 <Route path="/krewegovernance/policies/:id/variables" element={<MspAdminRoute area="KREWE Governance"><PolicyVariablesPage /></MspAdminRoute>} />
-                <Route path="/krewegovernance/policies/:id/wizard" element={<WizardPage />} />
-                <Route path="/krewegovernance/clients" element={<GovClientsPage />} />
-                <Route path="/krewegovernance/clients/:id" element={<GovClientDetailPage />} />
-                <Route path="/krewegovernance/assembled/:id" element={<AssembledPolicyPage />} />
+                <Route path="/krewegovernance/policies/:id/wizard" element={<ModuleGate module="krewegovernance"><WizardPage /></ModuleGate>} />
+                <Route path="/krewegovernance/clients" element={<ModuleGate module="krewegovernance"><GovClientsPage /></ModuleGate>} />
+                <Route path="/krewegovernance/clients/:id" element={<ModuleGate module="krewegovernance"><GovClientDetailPage /></ModuleGate>} />
+                <Route path="/krewegovernance/assembled/:id" element={<ModuleGate module="krewegovernance"><AssembledPolicyPage /></ModuleGate>} />
                 <Route path="/kreweworks" element={<KreweWorksPage />} />
                 {/* KreweAIM — client-reachable; members are scoped to the caller. */}
                 <Route path="/kreweaim" element={<KreweAimPage />} />

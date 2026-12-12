@@ -10,4 +10,5 @@ import "./functions/contracts";
 import "./functions/kreweworks";
 import "./functions/kreweaim";
 import "./functions/krewebenchmark";
+import "./functions/modules";
 import "./functions/endpoints";
