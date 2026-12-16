@@ -27,6 +27,8 @@ import {
   Popover,
   PopoverTrigger,
   PopoverSurface,
+  RadioGroup,
+  Radio,
 } from "@fluentui/react-components";
 import { useNavigate } from "react-router-dom";
 import {
@@ -45,6 +47,8 @@ import { BenchmarkMark } from "../../shared/components/BenchmarkMark";
 import { useTenantContext } from "../../shared/hooks/useTenantContext";
 import {
   calculate,
+  defaultPlatformMode,
+  seatCostsFor,
   DEMO_BENCHMARK,
   fetchBenchmarkClients,
   fetchMyBenchmark,
@@ -60,6 +64,7 @@ import {
   type BenchmarkInfo,
   type BenchmarkInvite,
   type BenchmarkMe,
+  type PlatformMode,
 } from "../../services/benchmarkService";
 
 // Krewe Suite palette (BRAND.md): purple, gold, green.
@@ -206,12 +211,15 @@ function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
   const [roleName, setRoleName] = useState(biggest.role);
   const [headcount, setHeadcount] = useState("1");
   const [hardware, setHardware] = useState(equipment);
-  const [platforms, setPlatforms] = useState(b.assumptions.includePlatforms);
+  const [platformMode, setPlatformMode] = useState<PlatformMode>(defaultPlatformMode(b));
+  useEffect(() => setPlatformMode(defaultPlatformMode(b)), [b]);
+  const hasSeatCosts = (b.seatCosts ?? []).length > 0;
   useEffect(() => setRoleName(biggest.role), [biggest]);
   useEffect(() => setHardware(equipment), [equipment]);
   const role = b.roles.find((r) => r.role === roleName) ?? biggest;
   const n = Math.max(0, Math.min(10000, parseInt(headcount, 10) || 0));
-  const out = calculate(b, role, { headcount: n, includeHardware: hardware, includePlatforms: platforms });
+  const out = calculate(b, role, { headcount: n, includeHardware: hardware, platformMode });
+  const seats = seatCostsFor(b, role);
   const sorted = useMemo(() => [...b.roles].sort((x, y) => x.role.localeCompare(y.role)), [b]);
 
   return (
@@ -241,11 +249,22 @@ function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
             onChange={(_, d) => setHardware(d.checked)}
             label={`New equipment (${role.kit ?? "no kit"}, ${usd(role.kitUpfront, false)} each${role.kitPriceComplete ? "" : ", price still pending"})`}
           />
-          <Switch
-            checked={platforms}
-            onChange={(_, d) => setPlatforms(d.checked)}
-            label={`Share of company platforms (${usd(b.totals.platformsPerPersonMonthly)} per person a month)`}
-          />
+          <Field
+            label="Company platforms"
+            hint={
+              platformMode === "seat"
+                ? "Counts only what grows with each person, such as per-user fees and seats. The network, servers and firm-wide systems stay the same."
+                : platformMode === "average"
+                  ? "Adds the firm-wide average, fixed costs included. Useful for comparing roles, but it overstates what one more person adds."
+                  : undefined
+            }
+          >
+            <RadioGroup value={platformMode} onChange={(_, d) => setPlatformMode(d.value as PlatformMode)}>
+              {hasSeatCosts && <Radio value="seat" label="Only what grows with each person" />}
+              <Radio value="average" label={`Full average share (${usd(b.totals.platformsPerPersonMonthly)} per person a month)`} />
+              <Radio value="none" label="Leave out" />
+            </RadioGroup>
+          </Field>
           <div>
             <Text weight="semibold" size={300}>What this role carries</Text>
             {role.products.map((p) => (
@@ -261,6 +280,16 @@ function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
               <Text size={300}>Support, {role.supportHoursPerYear.toFixed(1)} hours a year at {usd(b.assumptions.supportRate, false)}</Text>
               <Text size={300}>{usd(role.supportMonthly)}</Text>
             </div>
+            {platformMode === "seat" &&
+              seats.map((c) => (
+                <div key={c.name} className={s.line}>
+                  <span className={s.nameCell}>
+                    <Text size={300}>{c.name}</Text>
+                    <InfoButton info={c.info} label={c.name} tenantId={b.tenantId} />
+                  </span>
+                  <Text size={300}>{usd(c.monthly)}</Text>
+                </div>
+              ))}
           </div>
         </div>
         <div className={s.calcOut} aria-live="polite">
