@@ -52,6 +52,7 @@ describe("KreweBenchmark equipment switch", () => {
     expect(on.departments.reduce((a, g) => a + g.monthly, 0)).toBeCloseTo(on.totals.monthly, 1);
     expect(on.costMix.reduce((a, c) => a + c.monthly, 0)).toBeCloseTo(on.totals.monthly, 1);
     expect(on.costMix.some((c) => c.name === "Equipment")).toBe(true);
+    expect(on.costMix.find((c) => c.name === "Equipment")?.info?.basis).toBe("estimate");
   });
 });
 

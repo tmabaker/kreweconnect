@@ -3,11 +3,23 @@
  * so it can be tested on its own. The API client is benchmarkService.ts.
  */
 
+/** Where a number came from. Shown behind an info button; contractId opens it in KreweReview. */
+export type InfoBasis = "contract" | "invoice" | "quote" | "estimate" | "measured" | "budget" | "list price";
+
+export interface BenchmarkInfo {
+  basis: InfoBasis;
+  detail: string;
+  source: string | null;
+  contractId: string | null;
+  asOf: string | null;
+}
+
 export interface BenchmarkProduct {
   name: string;
   category: string;
   qty: number;
   monthly: number;
+  info?: BenchmarkInfo;
 }
 
 export interface BenchmarkRole {
@@ -50,11 +62,11 @@ export interface Benchmark {
     includeHardware?: boolean;
   };
   totals: { people: number; monthly: number; annual: number; perPersonMonthly: number; platformsPerPersonMonthly: number };
-  costMix: Array<{ name: string; monthly: number }>;
+  costMix: Array<{ name: string; monthly: number; info?: BenchmarkInfo }>;
   roles: BenchmarkRole[];
   departments: BenchmarkGroup[];
   locations: BenchmarkGroup[];
-  platforms: Array<{ name: string; annual: number | null; perPersonMonthly: number; pending: boolean }>;
+  platforms: Array<{ name: string; annual: number | null; perPersonMonthly: number; pending: boolean; info?: BenchmarkInfo }>;
   kits: Array<{ name: string; upfront: number; complete: boolean }>;
   publishedAt?: string;
   publishedBy?: string;
@@ -147,7 +159,23 @@ export function withHardware(b: Benchmark, on: boolean): Benchmark & { locations
     roles,
     departments,
     totals: { ...b.totals, monthly, annual: monthly * 12, perPersonMonthly: people ? monthly / people : 0 },
-    costMix: hwTotal > 0 ? [...b.costMix, { name: "Equipment", monthly: hwTotal }] : b.costMix,
+    costMix:
+      hwTotal > 0
+        ? [
+            ...b.costMix,
+            {
+              name: "Equipment",
+              monthly: hwTotal,
+              info: {
+                basis: "estimate" as const,
+                detail: `Each person's equipment kit, spread over ${b.assumptions.hardwareLifeMonths} months. The page switch turns it on or off.`,
+                source: null,
+                contractId: null,
+                asOf: null,
+              },
+            },
+          ]
+        : b.costMix,
     locationsIncludeHardware: false,
   };
 }
@@ -163,7 +191,7 @@ export const DEMO_BENCHMARK: Benchmark = {
   assumptions: { supportRate: 125, hardwareLifeMonths: 36, hardwareSalesTax: 0, includeSupport: true, includePlatforms: true, includeHardware: false },
   totals: { people: 24, monthly: 3950, annual: 47400, perPersonMonthly: 164.58, platformsPerPersonMonthly: 31.25 },
   costMix: [
-    { name: "Support", monthly: 1900 },
+    { name: "Support", monthly: 1900, info: { basis: "measured", detail: "Twelve months of support hours at the contracted hourly rate.", source: "Service desk records", contractId: null, asOf: null } },
     { name: "NOIT security stack", monthly: 744 },
     { name: "Microsoft", monthly: 556 },
     { name: "Company platforms", monthly: 750 },
@@ -206,7 +234,7 @@ export const DEMO_BENCHMARK: Benchmark = {
   ],
   platforms: [
     { name: "Cloud backup (NOIT)", annual: 3600, perPersonMonthly: 12.5, pending: false },
-    { name: "Accounting system [client paid]", annual: 5400, perPersonMonthly: 18.75, pending: false },
+    { name: "Accounting system [client paid]", annual: 5400, perPersonMonthly: 18.75, pending: false, info: { basis: "estimate", detail: "Estimated until the renewal quote arrives.", source: null, contractId: null, asOf: null } },
   ],
   kits: [
     { name: "Standard laptop kit", upfront: 2450, complete: true },
