@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate, DEMO_BENCHMARK, withHardware } from "./benchmarkModel";
+import { calculate, defaultPlatformMode, DEMO_BENCHMARK, seatCostsFor, withHardware } from "./benchmarkModel";
 
 const b = DEMO_BENCHMARK;
 const pm = b.roles[0]; // software 74, support 100, kit 2450
@@ -56,3 +56,29 @@ describe("KreweBenchmark equipment switch", () => {
   });
 });
 
+
+describe("per-seat platform costs", () => {
+  const b = DEMO_BENCHMARK;
+  const tech = b.roles.find((r) => r.department === "Operations")!;
+  const ctl = b.roles.find((r) => r.department === "Finance")!;
+  it("adds only the seat costs that apply to the role's department", () => {
+    expect(seatCostsFor(b, tech).map((c) => c.name)).toEqual(["Cloud backup, per user"]);
+    expect(seatCostsFor(b, ctl).length).toBe(2);
+    const r = calculate(b, ctl, { headcount: 10, includeHardware: false, platformMode: "seat" });
+    expect(r.perPersonMonthly).toBeCloseTo(ctl.softwareMonthly + ctl.supportMonthly + 21);
+    expect(r.monthly).toBeCloseTo(r.perPersonMonthly * 10);
+    expect(r.lines[r.lines.length - 1]?.label).toBe("Per-seat platform costs");
+  });
+  it("average and none still behave as before", () => {
+    const avg = calculate(b, tech, { headcount: 1, includeHardware: false, platformMode: "average" });
+    expect(avg.perPersonMonthly).toBeCloseTo(tech.softwareMonthly + tech.supportMonthly + b.totals.platformsPerPersonMonthly);
+    const old = calculate(b, tech, { headcount: 1, includeHardware: false, includePlatforms: true });
+    expect(old.perPersonMonthly).toBeCloseTo(avg.perPersonMonthly);
+    expect(calculate(b, tech, { headcount: 1, includeHardware: false, platformMode: "none" }).perPersonMonthly).toBeCloseTo(tech.softwareMonthly + tech.supportMonthly);
+  });
+  it("defaults to per-seat only when seat costs were published", () => {
+    expect(defaultPlatformMode(b)).toBe("seat");
+    expect(defaultPlatformMode({ ...b, seatCosts: [] })).toBe("average");
+    expect(defaultPlatformMode({ ...b, assumptions: { ...b.assumptions, includePlatforms: false } })).toBe("none");
+  });
+});

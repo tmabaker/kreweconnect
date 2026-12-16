@@ -46,6 +46,13 @@ export interface BenchmarkGroup {
   supportHours: number;
 }
 
+export interface BenchmarkSeatCost {
+  name: string;
+  monthly: number;
+  departments: string[];
+  info?: BenchmarkInfo;
+}
+
 export interface Benchmark {
   version: 1;
   client: string;
@@ -67,6 +74,8 @@ export interface Benchmark {
   departments: BenchmarkGroup[];
   locations: BenchmarkGroup[];
   platforms: Array<{ name: string; annual: number | null; perPersonMonthly: number; pending: boolean; info?: BenchmarkInfo }>;
+  /** Platform costs that grow with each added person; empty departments = everyone. */
+  seatCosts?: BenchmarkSeatCost[];
   kits: Array<{ name: string; upfront: number; complete: boolean }>;
   publishedAt?: string;
   publishedBy?: string;
@@ -83,10 +92,31 @@ export interface BenchmarkInvite {
 
 // ─── Calculator ─────────────────────────────────────────────────────
 
+/**
+ * How company platforms count for added people:
+ *  seat    only the per-seat costs that grow with each person (the true added cost)
+ *  average the firm-wide average share, fixed costs included
+ *  none    left out
+ */
+export type PlatformMode = "seat" | "average" | "none";
+
 export interface CalcOptions {
   headcount: number;
   includeHardware: boolean;
-  includePlatforms: boolean;
+  /** Older callers: true = "average", false = "none". Ignored when platformMode is set. */
+  includePlatforms?: boolean;
+  platformMode?: PlatformMode;
+}
+
+/** The per-seat platform costs that apply to a role (by department; empty list = everyone). */
+export function seatCostsFor(b: Benchmark, role: BenchmarkRole): BenchmarkSeatCost[] {
+  return (b.seatCosts ?? []).filter((c) => c.departments.length === 0 || c.departments.includes(role.department));
+}
+
+/** The default for a client: per-seat when NOIT published per-seat costs, else the average share. */
+export function defaultPlatformMode(b: Benchmark): PlatformMode {
+  if (!b.assumptions.includePlatforms) return "none";
+  return (b.seatCosts ?? []).length > 0 ? "seat" : "average";
 }
 
 export interface CalcResult {
@@ -101,14 +131,21 @@ export interface CalcResult {
 export function calculate(b: Benchmark, role: BenchmarkRole, o: CalcOptions): CalcResult {
   const n = Math.max(0, Math.floor(o.headcount || 0));
   const life = b.assumptions.hardwareLifeMonths || 36;
-  const platforms = o.includePlatforms ? b.totals.platformsPerPersonMonthly : 0;
+  const mode: PlatformMode = o.platformMode ?? (o.includePlatforms ? "average" : "none");
+  const platforms =
+    mode === "average"
+      ? b.totals.platformsPerPersonMonthly
+      : mode === "seat"
+        ? seatCostsFor(b, role).reduce((a, c) => a + c.monthly, 0)
+        : 0;
   const hwUpfront = o.includeHardware ? role.kitUpfront : 0;
   const hwMonthly = hwUpfront / life;
   const lines = [
     { label: "Software and services", perPersonMonthly: role.softwareMonthly },
     { label: "Support", perPersonMonthly: role.supportMonthly },
   ];
-  if (o.includePlatforms) lines.push({ label: "Company platforms (share)", perPersonMonthly: platforms });
+  if (mode === "average") lines.push({ label: "Company platforms (average share)", perPersonMonthly: platforms });
+  if (mode === "seat") lines.push({ label: "Per-seat platform costs", perPersonMonthly: platforms });
   if (o.includeHardware) lines.push({ label: `Hardware over ${life} months`, perPersonMonthly: hwMonthly });
   const perPersonMonthly = role.softwareMonthly + role.supportMonthly + platforms + hwMonthly;
   return {
@@ -235,6 +272,10 @@ export const DEMO_BENCHMARK: Benchmark = {
   platforms: [
     { name: "Cloud backup (NOIT)", annual: 3600, perPersonMonthly: 12.5, pending: false },
     { name: "Accounting system [client paid]", annual: 5400, perPersonMonthly: 18.75, pending: false, info: { basis: "estimate", detail: "Estimated until the renewal quote arrives.", source: null, contractId: null, asOf: null } },
+  ],
+  seatCosts: [
+    { name: "Accounting system seat", monthly: 15, departments: ["Finance"], info: { basis: "estimate", detail: "One more seat on the accounting system.", source: null, contractId: null, asOf: null } },
+    { name: "Cloud backup, per user", monthly: 6, departments: [] },
   ],
   kits: [
     { name: "Standard laptop kit", upfront: 2450, complete: true },
