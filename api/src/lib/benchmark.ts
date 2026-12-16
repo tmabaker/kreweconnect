@@ -29,11 +29,27 @@ export const MAX_INVITES = 200;
 
 // ─── Types ──────────────────────────────────────────────────────────
 
+/** Where a number came from, shown behind an info button. */
+export const INFO_BASES = ["contract", "invoice", "quote", "estimate", "measured", "budget", "list price"] as const;
+export type InfoBasis = (typeof INFO_BASES)[number];
+
+export interface BenchmarkInfo {
+  basis: InfoBasis;
+  /** Plain-language explanation of the figure. */
+  detail: string;
+  /** The document or system it was read from. */
+  source: string | null;
+  /** A KreweReview contract in the same tenant that backs the figure. */
+  contractId: string | null;
+  asOf: string | null;
+}
+
 export interface BenchmarkProduct {
   name: string;
   category: string;
   qty: number;
   monthly: number;
+  info?: BenchmarkInfo;
 }
 
 export interface BenchmarkRole {
@@ -75,11 +91,11 @@ export interface Benchmark {
     includeHardware: boolean;
   };
   totals: { people: number; monthly: number; annual: number; perPersonMonthly: number; platformsPerPersonMonthly: number };
-  costMix: Array<{ name: string; monthly: number }>;
+  costMix: Array<{ name: string; monthly: number; info?: BenchmarkInfo }>;
   roles: BenchmarkRole[];
   departments: BenchmarkGroup[];
   locations: BenchmarkGroup[];
-  platforms: Array<{ name: string; annual: number | null; perPersonMonthly: number; pending: boolean }>;
+  platforms: Array<{ name: string; annual: number | null; perPersonMonthly: number; pending: boolean; info?: BenchmarkInfo }>;
   kits: Array<{ name: string; upfront: number; complete: boolean }>;
   /** Stamped by the server on upload. */
   publishedAt?: string;
@@ -120,6 +136,31 @@ function arr(v: unknown, field: string, max: number): unknown[] {
   if (!Array.isArray(v)) throw new BadRequestError(`Benchmark field "${field}" must be a list.`);
   if (v.length > max) throw new BadRequestError(`Benchmark field "${field}" has too many entries.`);
   return v;
+}
+
+const CONTRACT_ID_RE = /^[0-9a-f-]{36}$/i;
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** An optional info note: only these fields survive, and the contract must be a KreweReview id. */
+function info(v: any, field: string): { info?: BenchmarkInfo } {
+  if (v == null) return {};
+  if (typeof v !== "object" || Array.isArray(v)) throw new BadRequestError(`Benchmark field "${field}" must be an object.`);
+  if (!(INFO_BASES as readonly string[]).includes(v.basis)) {
+    throw new BadRequestError(`Benchmark field "${field}.basis" must be one of: ${INFO_BASES.join(", ")}.`);
+  }
+  const contractId = v.contractId == null || v.contractId === "" ? null : str(v.contractId, `${field}.contractId`, 36);
+  if (contractId && !CONTRACT_ID_RE.test(contractId)) throw new BadRequestError(`Benchmark field "${field}.contractId" is not a KreweReview id.`);
+  const asOf = v.asOf == null || v.asOf === "" ? null : str(v.asOf, `${field}.asOf`, 10);
+  if (asOf && !DATE_ONLY_RE.test(asOf)) throw new BadRequestError(`Benchmark field "${field}.asOf" must be a date (YYYY-MM-DD).`);
+  return {
+    info: {
+      basis: v.basis,
+      detail: str(v.detail, `${field}.detail`, 1200),
+      source: v.source == null || v.source === "" ? null : str(v.source, `${field}.source`, 300),
+      contractId: contractId ? contractId.toLowerCase() : null,
+      asOf,
+    },
+  };
 }
 
 function group(g: any, field: string): BenchmarkGroup {
@@ -167,6 +208,7 @@ export function validateBenchmark(input: unknown, tenantId: string): Benchmark {
       category: str(p?.category ?? "Other", `roles[${i}].products[${j}].category`),
       qty: num(p?.qty, `roles[${i}].products[${j}].qty`),
       monthly: num(p?.monthly, `roles[${i}].products[${j}].monthly`),
+      ...info(p?.info, `roles[${i}].products[${j}].info`),
     })),
   }));
   if (!roles.length) throw new BadRequestError("The benchmark has no roles.");
@@ -194,6 +236,7 @@ export function validateBenchmark(input: unknown, tenantId: string): Benchmark {
     costMix: arr(b.costMix ?? [], "costMix", 50).map((c: any, i) => ({
       name: str(c?.name, `costMix[${i}].name`),
       monthly: num(c?.monthly, `costMix[${i}].monthly`),
+      ...info(c?.info, `costMix[${i}].info`),
     })),
     roles,
     departments: arr(b.departments ?? [], "departments", 500).map((g, i) => group(g, `departments[${i}]`)),
@@ -203,6 +246,7 @@ export function validateBenchmark(input: unknown, tenantId: string): Benchmark {
       annual: p?.annual == null ? null : num(p.annual, `platforms[${i}].annual`),
       perPersonMonthly: num(p?.perPersonMonthly ?? 0, `platforms[${i}].perPersonMonthly`),
       pending: p?.pending === true,
+      ...info(p?.info, `platforms[${i}].info`),
     })),
     kits: arr(b.kits ?? [], "kits", 50).map((k: any, i) => ({
       name: str(k?.name, `kits[${i}].name`),

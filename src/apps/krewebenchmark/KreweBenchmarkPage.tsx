@@ -24,7 +24,11 @@ import {
   TableCell,
   Tab,
   TabList,
+  Popover,
+  PopoverTrigger,
+  PopoverSurface,
 } from "@fluentui/react-components";
+import { useNavigate } from "react-router-dom";
 import {
   ArrowUpload24Regular,
   Delete24Regular,
@@ -32,6 +36,8 @@ import {
   LockClosed24Regular,
   Copy24Regular,
   Checkmark24Regular,
+  Info16Regular,
+  DocumentText16Regular,
 } from "@fluentui/react-icons";
 import { isDemoMode } from "../../shared/auth/demoMode";
 import { NotProvisionedNotice } from "../../shared/components/NotProvisionedNotice";
@@ -51,6 +57,7 @@ import {
   type Benchmark,
   type BenchmarkClientStatus,
   type BenchmarkGroup,
+  type BenchmarkInfo,
   type BenchmarkInvite,
   type BenchmarkMe,
 } from "../../services/benchmarkService";
@@ -88,6 +95,9 @@ const useStyles = makeStyles({
   section: { display: "flex", flexDirection: "column", gap: "12px" },
   admin: { borderLeft: "3px solid #7B4DB0" },
   clickRow: { cursor: "pointer" },
+  infoBtn: { minWidth: "auto", height: "20px", padding: "0 2px", verticalAlign: "middle", color: tokens.colorNeutralForeground3 },
+  infoSurface: { maxWidth: "360px", display: "flex", flexDirection: "column", gap: "8px" },
+  nameCell: { display: "inline-flex", alignItems: "center", gap: "2px" },
 });
 
 const usd = (n: number, cents = true) =>
@@ -97,6 +107,59 @@ const longDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 
 // ─── The benchmark itself (what an invited client sees) ─────────────
+
+const BASIS: Record<BenchmarkInfo["basis"], { label: string; color: "success" | "warning" | "brand" | "informative" }> = {
+  contract: { label: "From the contract", color: "success" },
+  invoice: { label: "From invoices", color: "success" },
+  quote: { label: "From a quote", color: "brand" },
+  estimate: { label: "Estimate", color: "warning" },
+  measured: { label: "Measured", color: "brand" },
+  budget: { label: "From the budget", color: "informative" },
+  "list price": { label: "List price", color: "informative" },
+};
+
+/**
+ * The information behind a number. When a KreweReview contract backs it, the
+ * note opens that agreement; a client without KreweReview lands on its
+ * request-access notice there, and the contract API still checks the caller.
+ */
+function InfoButton({ info, label, tenantId }: { info?: BenchmarkInfo; label: string; tenantId: string }) {
+  const s = useStyles();
+  const navigate = useNavigate();
+  if (!info) return null;
+  const basis = BASIS[info.basis] ?? BASIS.estimate;
+  return (
+    <Popover withArrow positioning="above-start">
+      <PopoverTrigger disableButtonEnhancement>
+        <Button className={s.infoBtn} appearance="transparent" size="small" icon={<Info16Regular />} aria-label={`Where ${label} comes from`} />
+      </PopoverTrigger>
+      <PopoverSurface className={s.infoSurface}>
+        <div className={s.row}>
+          <Text weight="semibold">{label}</Text>
+          <Badge appearance="tint" color={basis.color}>{basis.label}</Badge>
+        </div>
+        <Text size={300}>{info.detail}</Text>
+        {(info.source || info.asOf) && (
+          <Text size={200} className={s.muted}>
+            {info.source ? `Source: ${info.source}` : ""}
+            {info.source && info.asOf ? ", " : ""}
+            {info.asOf ? `as of ${longDate(info.asOf)}` : ""}
+          </Text>
+        )}
+        {info.contractId && (
+          <Button
+            appearance="secondary"
+            size="small"
+            icon={<DocumentText16Regular />}
+            onClick={() => navigate(`/krewereview/${tenantId}/${info.contractId}`)}
+          >
+            Open the contract in KreweReview
+          </Button>
+        )}
+      </PopoverSurface>
+    </Popover>
+  );
+}
 
 function Tile({ label, value, note, accent }: { label: string; value: string; note?: string; accent?: boolean }) {
   const s = useStyles();
@@ -116,7 +179,9 @@ function CostMix({ b }: { b: Benchmark }) {
   return (
     <Card>
       <Title3>Where the money goes</Title3>
-      <Text className={s.muted}>Monthly technology spend across every role, by kind of cost.</Text>
+      <Text className={s.muted}>
+        Monthly technology spend across every role, by kind of cost. Where you see the info icon beside a figure, select it to see where the number came from.
+      </Text>
       <div className={s.mixBar} role="img" aria-label="Cost mix">
         {b.costMix.map((c, i) => (
           <div key={c.name} style={{ width: `${(c.monthly / total) * 100}%`, backgroundColor: MIX_COLORS[i % MIX_COLORS.length] }} />
@@ -127,6 +192,7 @@ function CostMix({ b }: { b: Benchmark }) {
           <Text key={c.name} size={300}>
             <span className={s.swatch} style={{ backgroundColor: MIX_COLORS[i % MIX_COLORS.length] }} />
             {c.name}: {usd(c.monthly, false)} ({Math.round((c.monthly / total) * 100)}%)
+            <InfoButton info={c.info} label={c.name} tenantId={b.tenantId} />
           </Text>
         ))}
       </div>
@@ -184,7 +250,10 @@ function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
             <Text weight="semibold" size={300}>What this role carries</Text>
             {role.products.map((p) => (
               <div key={p.name} className={s.line}>
-                <Text size={300}>{p.name}{p.qty !== 1 ? ` × ${p.qty}` : ""}</Text>
+                <span className={s.nameCell}>
+                  <Text size={300}>{p.name}{p.qty !== 1 ? ` × ${p.qty}` : ""}</Text>
+                  <InfoButton info={p.info} label={p.name} tenantId={b.tenantId} />
+                </span>
                 <Text size={300}>{usd(p.monthly)}</Text>
               </div>
             ))}
@@ -329,7 +398,12 @@ function Breakdown({ b, equipment }: { b: Benchmark; equipment: boolean }) {
             <TableBody>
               {b.platforms.map((p) => (
                 <TableRow key={p.name}>
-                  <TableCell>{p.name}</TableCell>
+                  <TableCell>
+                    <span className={s.nameCell}>
+                      {p.name}
+                      <InfoButton info={p.info} label={p.name} tenantId={b.tenantId} />
+                    </span>
+                  </TableCell>
                   <TableCell className={s.num}>{p.annual == null ? <Badge appearance="tint" color="warning">Pending</Badge> : usd(p.annual, false)}</TableCell>
                   <TableCell className={s.num}>{usd(p.perPersonMonthly)}</TableCell>
                 </TableRow>

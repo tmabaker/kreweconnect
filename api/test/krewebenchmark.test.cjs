@@ -131,3 +131,38 @@ test("first open is recorded once", async () => {
   assert.equal((await bm.readInvites(TENANT)).list.invites[0].firstOpenedAt, first);
   bm.setBenchmarkStorage(null);
 });
+
+test("info notes keep only known fields and link only to KreweReview ids", () => {
+  const CONTRACT = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+  const input = sample({
+    platforms: [
+      {
+        name: "Research subscription",
+        annual: 1200,
+        perPersonMonthly: 33.33,
+        pending: false,
+        info: { basis: "contract", detail: "Flat monthly charge.", source: "Order form", contractId: CONTRACT.toUpperCase(), asOf: "2026-12-08", secret: "x" },
+      },
+    ],
+    costMix: [{ name: "Microsoft", monthly: 66, info: { basis: "measured", detail: "From license counts." } }],
+  });
+  const out = bm.validateBenchmark(input, TENANT);
+  assert.deepEqual(out.platforms[0].info, {
+    basis: "contract",
+    detail: "Flat monthly charge.",
+    source: "Order form",
+    contractId: CONTRACT,
+    asOf: "2026-12-08",
+  });
+  assert.equal(out.costMix[0].info.contractId, null);
+  assert.equal("info" in out.roles[0].products[0], false, "no info stays no info");
+});
+
+test("bad info notes are refused", () => {
+  const withInfo = (info) => sample({ costMix: [{ name: "Microsoft", monthly: 66, info }] });
+  assert.throws(() => bm.validateBenchmark(withInfo({ basis: "rumor", detail: "x" }), TENANT), /basis/);
+  assert.throws(() => bm.validateBenchmark(withInfo({ basis: "estimate" }), TENANT), /detail/);
+  assert.throws(() => bm.validateBenchmark(withInfo({ basis: "contract", detail: "x", contractId: "../../etc" }), TENANT), /KreweReview/);
+  assert.throws(() => bm.validateBenchmark(withInfo({ basis: "contract", detail: "x", asOf: "Dec 8" }), TENANT), /date/);
+  assert.throws(() => bm.validateBenchmark(withInfo({ basis: "estimate", detail: "x".repeat(1201) }), TENANT), /too long/);
+});
