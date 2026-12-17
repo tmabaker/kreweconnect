@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate, defaultPlatformMode, DEMO_BENCHMARK, seatCostsFor, withHardware } from "./benchmarkModel";
+import { calculate, calculatePlan, defaultPlatformMode, DEMO_BENCHMARK, seatCostsFor, withHardware } from "./benchmarkModel";
 
 const b = DEMO_BENCHMARK;
 const pm = b.roles[0]; // software 74, support 100, kit 2450
@@ -80,5 +80,26 @@ describe("per-seat platform costs", () => {
     expect(defaultPlatformMode(b)).toBe("seat");
     expect(defaultPlatformMode({ ...b, seatCosts: [] })).toBe("average");
     expect(defaultPlatformMode({ ...b, assumptions: { ...b.assumptions, includePlatforms: false } })).toBe("none");
+  });
+});
+
+describe("hiring plan across job titles", () => {
+  const b = DEMO_BENCHMARK;
+  const [a, c] = [b.roles[0], b.roles[b.roles.length - 1]];
+  it("prices each title on its own and sums the plan", () => {
+    const opts = { includeHardware: true, platformMode: "seat" as const };
+    const plan = calculatePlan(b, [{ role: a.role, headcount: 2 }, { role: c.role, headcount: 3 }, { role: "Not a role", headcount: 9 }], opts);
+    const ra = calculate(b, a, { ...opts, headcount: 2 });
+    const rc = calculate(b, c, { ...opts, headcount: 3 });
+    expect(plan.rows.length).toBe(2);
+    expect(plan.people).toBe(5);
+    expect(plan.monthly).toBeCloseTo(ra.monthly + rc.monthly);
+    expect(plan.firstYear).toBeCloseTo(ra.firstYear + rc.firstYear);
+    expect(plan.hardwareUpfront).toBeCloseTo(a.kitUpfront * 2 + c.kitUpfront * 3);
+  });
+  it("seat costs can target role names as well as departments", () => {
+    const x = { ...b, seatCosts: [{ name: "Timekeeper seat", monthly: 50, departments: [], roles: [a.role] }] };
+    expect(seatCostsFor(x, a).length).toBe(1);
+    expect(seatCostsFor(x, c).length).toBe(0);
   });
 });

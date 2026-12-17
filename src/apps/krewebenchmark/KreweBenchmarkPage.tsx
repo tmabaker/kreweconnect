@@ -39,6 +39,8 @@ import {
   Copy24Regular,
   Checkmark24Regular,
   Info16Regular,
+  Add16Regular,
+  Dismiss16Regular,
   DocumentText16Regular,
 } from "@fluentui/react-icons";
 import { isDemoMode } from "../../shared/auth/demoMode";
@@ -47,6 +49,7 @@ import { BenchmarkMark } from "../../shared/components/BenchmarkMark";
 import { useTenantContext } from "../../shared/hooks/useTenantContext";
 import {
   calculate,
+  calculatePlan,
   defaultPlatformMode,
   seatCostsFor,
   DEMO_BENCHMARK,
@@ -64,6 +67,7 @@ import {
   type BenchmarkInfo,
   type BenchmarkInvite,
   type BenchmarkMe,
+  type BenchmarkRole,
   type PlatformMode,
 } from "../../services/benchmarkService";
 
@@ -95,7 +99,11 @@ const useStyles = makeStyles({
   },
   line: { display: "flex", justifyContent: "space-between", gap: "12px", fontVariantNumeric: "tabular-nums" },
   big: { fontSize: "24px", fontWeight: tokens.fontWeightSemibold },
-  num: { textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" },
+  num: { textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", paddingLeft: "20px" },
+  // Fluent wraps a header label in a flex box, so text-align alone leaves it at the left edge.
+  numHead: { textAlign: "right", whiteSpace: "normal", paddingLeft: "20px", "& .fui-TableHeaderCell__button": { justifyContent: "flex-end", textAlign: "right" } },
+  colWide: { width: "52%" },
+  colName: { width: "26%" },
   tableWrap: { overflowX: "auto" },
   section: { display: "flex", flexDirection: "column", gap: "12px" },
   admin: { borderLeft: "3px solid #7B4DB0" },
@@ -103,6 +111,10 @@ const useStyles = makeStyles({
   infoBtn: { minWidth: "auto", height: "20px", padding: "0 2px", verticalAlign: "middle", color: tokens.colorNeutralForeground3 },
   infoSurface: { maxWidth: "360px", display: "flex", flexDirection: "column", gap: "8px" },
   nameCell: { display: "inline-flex", alignItems: "center", gap: "2px" },
+  planRow: { display: "flex", alignItems: "center", gap: "8px", padding: "4px", borderRadius: tokens.borderRadiusMedium, borderLeft: "3px solid transparent" },
+  planRowOn: { borderLeft: "3px solid #D4A843", backgroundColor: tokens.colorNeutralBackground3 },
+  planRole: { flexGrow: 1, minWidth: 0 },
+  planCount: { width: "88px" },
 });
 
 const usd = (n: number, cents = true) =>
@@ -205,49 +217,98 @@ function CostMix({ b }: { b: Benchmark }) {
   );
 }
 
+interface DraftRow {
+  id: number;
+  role: string;
+  headcount: string;
+}
+
+let nextRowId = 1;
+const countOf = (v: string) => Math.max(0, Math.min(10000, parseInt(v, 10) || 0));
+const shortTitle = (r: BenchmarkRole) => r.title || r.role;
+
 function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
   const s = useStyles();
   const biggest = useMemo(() => [...b.roles].sort((x, y) => y.people - x.people)[0], [b]);
-  const [roleName, setRoleName] = useState(biggest.role);
-  const [headcount, setHeadcount] = useState("1");
+  const [rows, setRows] = useState<DraftRow[]>([{ id: nextRowId++, role: biggest.role, headcount: "1" }]);
+  const [selected, setSelected] = useState(0);
   const [hardware, setHardware] = useState(equipment);
   const [platformMode, setPlatformMode] = useState<PlatformMode>(defaultPlatformMode(b));
   useEffect(() => setPlatformMode(defaultPlatformMode(b)), [b]);
-  const hasSeatCosts = (b.seatCosts ?? []).length > 0;
-  useEffect(() => setRoleName(biggest.role), [biggest]);
+  useEffect(() => {
+    setRows([{ id: nextRowId++, role: biggest.role, headcount: "1" }]);
+    setSelected(0);
+  }, [biggest]);
   useEffect(() => setHardware(equipment), [equipment]);
-  const role = b.roles.find((r) => r.role === roleName) ?? biggest;
-  const n = Math.max(0, Math.min(10000, parseInt(headcount, 10) || 0));
-  const out = calculate(b, role, { headcount: n, includeHardware: hardware, platformMode });
-  const seats = seatCostsFor(b, role);
+  const hasSeatCosts = (b.seatCosts ?? []).length > 0;
   const sorted = useMemo(() => [...b.roles].sort((x, y) => x.role.localeCompare(y.role)), [b]);
+
+  const opts = { includeHardware: hardware, platformMode };
+  const plan = calculatePlan(b, rows.map((r) => ({ role: r.role, headcount: countOf(r.headcount) })), opts);
+  const current = rows[Math.min(selected, rows.length - 1)];
+  const role = b.roles.find((r) => r.role === current.role) ?? biggest;
+  const one = calculate(b, role, { ...opts, headcount: 1 });
+  const seats = seatCostsFor(b, role);
+
+  const update = (i: number, patch: Partial<DraftRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const remove = (i: number) => {
+    setRows((rs) => rs.filter((_, j) => j !== i));
+    setSelected((k) => Math.max(0, k >= i ? k - 1 : k));
+  };
+  const add = () => {
+    const used = new Set(rows.map((r) => r.role));
+    const next = sorted.find((r) => !used.has(r.role)) ?? sorted[0];
+    setRows((rs) => [...rs, { id: nextRowId++, role: next.role, headcount: "1" }]);
+    setSelected(rows.length);
+  };
 
   return (
     <Card>
       <Title3>Plan the next hire</Title3>
-      <Text className={s.muted}>Pick a role and a headcount to see what more people in it will cost.</Text>
+      <Text className={s.muted}>
+        Add one or more job titles and how many people in each. Every title is priced from its own licenses, support and seats.
+      </Text>
       <div className={s.calc}>
         <div className={s.calcInputs}>
-          <Field label="Role">
-            <Dropdown
-              value={role.role}
-              selectedOptions={[role.role]}
-              onOptionSelect={(_, d) => d.optionValue && setRoleName(d.optionValue)}
-            >
-              {sorted.map((r) => (
-                <Option key={r.role} value={r.role} text={r.role}>
-                  {r.role}
-                </Option>
-              ))}
-            </Dropdown>
-          </Field>
-          <Field label="How many people">
-            <Input type="number" min={1} max={10000} value={headcount} onChange={(_, d) => setHeadcount(d.value)} />
-          </Field>
+          <Text weight="semibold">Job titles</Text>
+          {rows.map((r, i) => (
+            <div key={r.id} className={`${s.planRow} ${i === selected ? s.planRowOn : ""}`} onFocusCapture={() => setSelected(i)} onClick={() => setSelected(i)}>
+              <Dropdown
+                className={s.planRole}
+                aria-label={`Job title ${i + 1}`}
+                value={r.role}
+                selectedOptions={[r.role]}
+                onOptionSelect={(_, d) => d.optionValue && update(i, { role: d.optionValue })}
+              >
+                {sorted.map((x) => (
+                  <Option key={x.role} value={x.role} text={x.role}>
+                    {x.role}
+                  </Option>
+                ))}
+              </Dropdown>
+              <Input
+                className={s.planCount}
+                aria-label={`How many people as ${r.role}`}
+                type="number"
+                min={0}
+                max={10000}
+                value={r.headcount}
+                onChange={(_, d) => update(i, { headcount: d.value })}
+              />
+              {rows.length > 1 && (
+                <Button appearance="subtle" icon={<Dismiss16Regular />} aria-label={`Remove ${r.role}`} onClick={(e) => (e.stopPropagation(), remove(i))} />
+              )}
+            </div>
+          ))}
+          <div>
+            <Button appearance="secondary" size="small" icon={<Add16Regular />} onClick={add}>
+              Add a job title
+            </Button>
+          </div>
           <Switch
             checked={hardware}
             onChange={(_, d) => setHardware(d.checked)}
-            label={`New equipment (${role.kit ?? "no kit"}, ${usd(role.kitUpfront, false)} each${role.kitPriceComplete ? "" : ", price still pending"})`}
+            label="New equipment for each person, priced by job title"
           />
           <Field
             label="Company platforms"
@@ -266,7 +327,7 @@ function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
             </RadioGroup>
           </Field>
           <div>
-            <Text weight="semibold" size={300}>What this role carries</Text>
+            <Text weight="semibold" size={300}>What one {shortTitle(role)} carries</Text>
             {role.products.map((p) => (
               <div key={p.name} className={s.line}>
                 <span className={s.nameCell}>
@@ -290,11 +351,17 @@ function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
                   <Text size={300}>{usd(c.monthly)}</Text>
                 </div>
               ))}
+            {hardware && (
+              <div className={s.line}>
+                <Text size={300}>Equipment: {role.kit ?? "no kit"}{role.kitPriceComplete ? "" : ", price still pending"}</Text>
+                <Text size={300}>{usd(role.kitUpfront, false)} up front</Text>
+              </div>
+            )}
           </div>
         </div>
         <div className={s.calcOut} aria-live="polite">
-          <Text className={s.muted}>Per person, per month</Text>
-          {out.lines.map((l) => (
+          <Text className={s.muted}>One {shortTitle(role)}, per month</Text>
+          {one.lines.map((l) => (
             <div key={l.label} className={s.line}>
               <Text>{l.label}</Text>
               <Text>{usd(l.perPersonMonthly)}</Text>
@@ -302,21 +369,31 @@ function Calculator({ b, equipment }: { b: Benchmark; equipment: boolean }) {
           ))}
           <div className={s.line}>
             <Text weight="semibold">True cost per person</Text>
-            <Text weight="semibold">{usd(out.perPersonMonthly)}</Text>
+            <Text weight="semibold">{usd(one.perPersonMonthly)}</Text>
           </div>
           <div style={{ height: 12 }} />
-          <Text className={s.muted}>For {n} {n === 1 ? "person" : "people"}</Text>
+          <Text className={s.muted}>Your plan, per month</Text>
+          {plan.rows.map((r, i) => (
+            <div key={rows[i]?.id ?? i} className={s.line}>
+              <Text>
+                {r.headcount} × {shortTitle(r.role)}
+              </Text>
+              <Text>{usd(r.result.monthly)}</Text>
+            </div>
+          ))}
+          <div style={{ height: 8 }} />
+          <Text className={s.muted}>For {plan.people} {plan.people === 1 ? "person" : "people"}</Text>
           <div className={s.line}>
             <Text>Monthly</Text>
-            <span className={`${s.big} ${s.gold}`}>{usd(out.monthly)}</span>
+            <span className={`${s.big} ${s.gold}`}>{usd(plan.monthly)}</span>
           </div>
           <div className={s.line}>
             <Text>First year</Text>
-            <span className={s.big}>{usd(out.firstYear, false)}</span>
+            <span className={s.big}>{usd(plan.firstYear, false)}</span>
           </div>
-          {hardware && (
+          {hardware && plan.hardwareUpfront > 0 && (
             <Text size={200} className={s.muted}>
-              First year includes {usd(out.hardwareUpfront, false)} of equipment paid up front.
+              First year includes {usd(plan.hardwareUpfront, false)} of equipment paid up front.
             </Text>
           )}
         </div>
@@ -332,12 +409,12 @@ function GroupTable({ rows, label }: { rows: BenchmarkGroup[]; label: string }) 
       <Table size="small" aria-label={`True cost by ${label.toLowerCase()}`}>
         <TableHeader>
           <TableRow>
-            <TableHeaderCell>{label}</TableHeaderCell>
-            <TableHeaderCell className={s.num}>People</TableHeaderCell>
-            <TableHeaderCell className={s.num}>Per person / mo</TableHeaderCell>
-            <TableHeaderCell className={s.num}>Monthly</TableHeaderCell>
-            <TableHeaderCell className={s.num}>Annual</TableHeaderCell>
-            <TableHeaderCell className={s.num}>Support hours / yr</TableHeaderCell>
+            <TableHeaderCell className={s.colName}>{label}</TableHeaderCell>
+            <TableHeaderCell className={s.numHead}>People</TableHeaderCell>
+            <TableHeaderCell className={s.numHead}>Per person / mo</TableHeaderCell>
+            <TableHeaderCell className={s.numHead}>Monthly</TableHeaderCell>
+            <TableHeaderCell className={s.numHead}>Annual</TableHeaderCell>
+            <TableHeaderCell className={s.numHead}>Support hours / yr</TableHeaderCell>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -374,13 +451,13 @@ function Breakdown({ b, equipment }: { b: Benchmark; equipment: boolean }) {
           <Table size="small" aria-label="True cost by role">
             <TableHeader>
               <TableRow>
-                <TableHeaderCell>Role</TableHeaderCell>
-                <TableHeaderCell className={s.num}>People</TableHeaderCell>
-                <TableHeaderCell className={s.num}>Software + services</TableHeaderCell>
-                <TableHeaderCell className={s.num}>Support</TableHeaderCell>
-                <TableHeaderCell className={s.num}>True cost / mo</TableHeaderCell>
-                <TableHeaderCell className={s.num}>Fully loaded / mo</TableHeaderCell>
-                <TableHeaderCell className={s.num}>Role total / mo</TableHeaderCell>
+                <TableHeaderCell className={s.colName}>Role</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>People</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>Software + services</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>Support</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>True cost / mo</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>Fully loaded / mo</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>Role total / mo</TableHeaderCell>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -419,9 +496,9 @@ function Breakdown({ b, equipment }: { b: Benchmark; equipment: boolean }) {
           <Table size="small" aria-label="Company platforms">
             <TableHeader>
               <TableRow>
-                <TableHeaderCell>Platform</TableHeaderCell>
-                <TableHeaderCell className={s.num}>Annual</TableHeaderCell>
-                <TableHeaderCell className={s.num}>Per person / mo</TableHeaderCell>
+                <TableHeaderCell className={s.colWide}>Platform</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>Annual</TableHeaderCell>
+                <TableHeaderCell className={s.numHead}>Per person / mo</TableHeaderCell>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -505,9 +582,9 @@ function ClientsOverview({ onPick }: { onPick: (c: BenchmarkClientStatus) => voi
             <TableRow>
               <TableHeaderCell>Client</TableHeaderCell>
               <TableHeaderCell>Measured</TableHeaderCell>
-              <TableHeaderCell className={s.num}>People</TableHeaderCell>
-              <TableHeaderCell className={s.num}>Per person / mo</TableHeaderCell>
-              <TableHeaderCell className={s.num}>Invited</TableHeaderCell>
+              <TableHeaderCell className={s.numHead}>People</TableHeaderCell>
+              <TableHeaderCell className={s.numHead}>Per person / mo</TableHeaderCell>
+              <TableHeaderCell className={s.numHead}>Invited</TableHeaderCell>
             </TableRow>
           </TableHeader>
           <TableBody>
