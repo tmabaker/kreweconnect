@@ -49,7 +49,9 @@ export interface BenchmarkGroup {
 export interface BenchmarkSeatCost {
   name: string;
   monthly: number;
+  /** Applies to these departments or these role names; both empty = everyone. */
   departments: string[];
+  roles?: string[];
   info?: BenchmarkInfo;
 }
 
@@ -108,9 +110,43 @@ export interface CalcOptions {
   platformMode?: PlatformMode;
 }
 
-/** The per-seat platform costs that apply to a role (by department; empty list = everyone). */
+/** The per-seat platform costs that apply to a role: listed by department or role name; both empty = everyone. */
 export function seatCostsFor(b: Benchmark, role: BenchmarkRole): BenchmarkSeatCost[] {
-  return (b.seatCosts ?? []).filter((c) => c.departments.length === 0 || c.departments.includes(role.department));
+  return (b.seatCosts ?? []).filter((c) => {
+    const roles = c.roles ?? [];
+    if (c.departments.length === 0 && roles.length === 0) return true;
+    return c.departments.includes(role.department) || roles.includes(role.role);
+  });
+}
+
+export interface PlanRow {
+  role: string;
+  headcount: number;
+}
+
+export interface PlanResult {
+  rows: Array<{ role: BenchmarkRole; headcount: number; result: CalcResult }>;
+  people: number;
+  monthly: number;
+  firstYear: number;
+  hardwareUpfront: number;
+}
+
+/** A hiring plan across several titles: each row priced by calculate(), then summed. Unknown roles are skipped. */
+export function calculatePlan(b: Benchmark, plan: PlanRow[], o: Omit<CalcOptions, "headcount">): PlanResult {
+  const rows = plan.flatMap((p) => {
+    const role = b.roles.find((r) => r.role === p.role);
+    if (!role) return [];
+    const result = calculate(b, role, { ...o, headcount: p.headcount });
+    return [{ role, headcount: Math.max(0, Math.floor(p.headcount || 0)), result }];
+  });
+  return {
+    rows,
+    people: rows.reduce((a, r) => a + r.headcount, 0),
+    monthly: rows.reduce((a, r) => a + r.result.monthly, 0),
+    firstYear: rows.reduce((a, r) => a + r.result.firstYear, 0),
+    hardwareUpfront: rows.reduce((a, r) => a + r.result.hardwareUpfront, 0),
+  };
 }
 
 /** The default for a client: per-seat when NOIT published per-seat costs, else the average share. */

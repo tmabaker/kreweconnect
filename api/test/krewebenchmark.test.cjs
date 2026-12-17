@@ -172,9 +172,16 @@ test("per-seat costs keep only known fields and are validated", () => {
     sample({ seatCosts: [{ name: "Per-user fee", monthly: 179, departments: ["Attorneys"], extra: 1, info: { basis: "contract", detail: "Per user." } }] }),
     TENANT
   );
-  assert.deepEqual(Object.keys(out.seatCosts[0]).sort(), ["departments", "info", "monthly", "name"]);
+  assert.deepEqual(Object.keys(out.seatCosts[0]).sort(), ["departments", "info", "monthly", "name", "roles"]);
   assert.deepEqual(out.seatCosts[0].departments, ["Attorneys"]);
   assert.deepEqual(bm.validateBenchmark(sample(), TENANT).seatCosts, []);
   assert.throws(() => bm.validateBenchmark(sample({ seatCosts: [{ name: "x", monthly: "lots", departments: [] }] }), TENANT), /monthly/);
   assert.throws(() => bm.validateBenchmark(sample({ seatCosts: [{ name: "x", monthly: 1, departments: [5] }] }), TENANT), /departments/);
+});
+
+test("per-seat costs can be limited to role names", () => {
+  const out = bm.validateBenchmark(sample({ seatCosts: [{ name: "Timekeeper seat", monthly: 50, roles: ["Attorneys | Associate"] }] }), TENANT);
+  assert.deepEqual(out.seatCosts[0].roles, ["Attorneys | Associate"]);
+  assert.deepEqual(out.seatCosts[0].departments, []);
+  assert.throws(() => bm.validateBenchmark(sample({ seatCosts: [{ name: "x", monthly: 1, roles: [7] }] }), TENANT), /roles/);
 });

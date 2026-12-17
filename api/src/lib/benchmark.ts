@@ -99,9 +99,10 @@ export interface Benchmark {
   /**
    * Company platform costs that grow with each added person (a per-user fee or
    * seat), already inside the platforms above. The calculator adds these for
-   * new people instead of the full average share. Empty departments = everyone.
+   * new people instead of the full average share. It applies to a role whose
+   * department or role name is listed; both lists empty = everyone.
    */
-  seatCosts?: Array<{ name: string; monthly: number; departments: string[]; info?: BenchmarkInfo }>;
+  seatCosts?: Array<{ name: string; monthly: number; departments: string[]; roles: string[]; info?: BenchmarkInfo }>;
   kits: Array<{ name: string; upfront: number; complete: boolean }>;
   /** Stamped by the server on upload. */
   publishedAt?: string;
@@ -258,6 +259,7 @@ export function validateBenchmark(input: unknown, tenantId: string): Benchmark {
       name: str(c?.name, `seatCosts[${i}].name`),
       monthly: num(c?.monthly, `seatCosts[${i}].monthly`),
       departments: arr(c?.departments ?? [], `seatCosts[${i}].departments`, 50).map((d, j) => str(d, `seatCosts[${i}].departments[${j}]`, 120)),
+      roles: arr(c?.roles ?? [], `seatCosts[${i}].roles`, 200).map((r, j) => str(r, `seatCosts[${i}].roles[${j}]`, 300)),
       ...info(c?.info, `seatCosts[${i}].info`),
     })),
     kits: arr(b.kits ?? [], "kits", 50).map((k: any, i) => ({
