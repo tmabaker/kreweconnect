@@ -132,4 +132,22 @@ async function send(r, action, person, actor, context) {
   catch (e) { if (context) context.error('notify send failed', e); return Object.assign({ sent: false, reason: e.message }, summary); }
 }
 
-module.exports = { compose, send, checklistHtml, watchersFor };
+// Mail for the optional modules (reviews, training, careers). msg: { to, cc, subject, title, body (HTML), path, linkLabel }.
+// Same rules as request mail: never passwords, identifiers, ratings or HR notes; the link carries people back to the portal.
+async function simple(msg, context) {
+  const uniq = (arr) => Array.from(new Set((arr || []).filter(Boolean).map(s => String(s).toLowerCase())));
+  const to = uniq(msg.to);
+  if (!to.length) return { sent: false, reason: 'no recipients' };
+  const cc = uniq(msg.cc).filter(x => !to.includes(x));
+  const summary = { to, cc, subject: msg.subject };
+  if (!config.mail.enabled) { if (context) context.log('notify (disabled):', JSON.stringify(summary)); return Object.assign({ sent: false, reason: 'mail disabled' }, summary); }
+  const c = data.branding.primary;
+  const button = msg.path ? `<p style="margin-top:18px"><a href="${config.baseUrl}/${msg.path.replace(/^\//, '')}" style="background:${c};color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none">${esc(msg.linkLabel || 'Open the portal')}</a></p>` : '';
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:720px"><h2 style="color:${c};margin:0 0 8px">${esc(msg.title)}</h2>${msg.body}${button}<p style="color:#777;font-size:12px">${esc(data.client.name)} ${esc(data.vocab.portalName)}.</p></div>`;
+  const message = { subject: msg.subject, body: { contentType: 'HTML', content: html }, toRecipients: to.map(a => ({ emailAddress: { address: a } })), ccRecipients: cc.map(a => ({ emailAddress: { address: a } })) };
+  if (config.mail.hr) message.replyTo = [{ emailAddress: { address: config.mail.hr } }];
+  try { await graph.sendMail(config.mail.from, message); return Object.assign({ sent: true }, summary); }
+  catch (e) { if (context) context.error('notify send failed', e); return Object.assign({ sent: false, reason: e.message }, summary); }
+}
+
+module.exports = { compose, send, checklistHtml, watchersFor, simple, esc };

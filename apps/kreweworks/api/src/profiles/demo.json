@@ -40,6 +40,10 @@
     "tablePrefix": "kwdemo",
     "blobContainer": "kwdemo-attachments"
   },
+  "features": { "confidentialHires": true, "performance": true, "training": true, "careers": true, "selfService": true },
+  "performance": { "metricCategories": ["Quality", "Productivity", "Customer service", "Safety"] },
+  "training": { "creditLabel": "CE hours", "categories": ["Safety", "Compliance", "Systems", "Professional development"], "requireVerification": true },
+  "careers": { "title": "Careers at Bayou Demo", "intro": "Interested in working with us? Send your resume for an open position or as a general application. We read every one.", "eeo": "Bayou Demo is an equal opportunity employer." },
   "stores": [
     {
       "id": "north",

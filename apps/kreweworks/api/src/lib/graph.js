@@ -39,7 +39,7 @@ async function call(method, path, body, extraHeaders, tenantId) {
   return json;
 }
 
-const USER_SELECT = 'id,displayName,givenName,surname,userPrincipalName,mail,jobTitle,department,companyName,officeLocation,accountEnabled,userType,employeeId,mobilePhone,businessPhones,assignedLicenses';
+const USER_SELECT = 'id,displayName,givenName,surname,userPrincipalName,mail,jobTitle,department,companyName,officeLocation,accountEnabled,userType,employeeId,employeeHireDate,mobilePhone,businessPhones,assignedLicenses';
 
 async function directory(force) {
   if (!force && directoryCache.users.length && Date.now() - directoryCache.at < DIRECTORY_TTL_MS) return directoryCache.users;
@@ -51,7 +51,7 @@ async function directory(force) {
     next = page['@odata.nextLink'] ? page['@odata.nextLink'].replace('https://graph.microsoft.com/v1.0', '') : null;
   }
   const people = users.filter(u => u.accountEnabled && u.userType !== 'Guest' && u.mail && !/^(.*(account|boardroom|copier|key machine|photo booth).*)$/i.test(u.jobTitle || ''))
-    .map(u => ({ id: u.id, displayName: u.displayName, givenName: u.givenName || '', surname: u.surname || '', upn: (u.userPrincipalName || '').toLowerCase(), mail: (u.mail || '').toLowerCase(), jobTitle: u.jobTitle || '', department: u.department || '', companyName: u.companyName || '', officeLocation: u.officeLocation || '', employeeId: u.employeeId || '', mobilePhone: u.mobilePhone || '',
+    .map(u => ({ id: u.id, displayName: u.displayName, givenName: u.givenName || '', surname: u.surname || '', upn: (u.userPrincipalName || '').toLowerCase(), mail: (u.mail || '').toLowerCase(), jobTitle: u.jobTitle || '', department: u.department || '', companyName: u.companyName || '', officeLocation: u.officeLocation || '', employeeId: u.employeeId || '', mobilePhone: u.mobilePhone || '', hireDate: u.employeeHireDate ? String(u.employeeHireDate).slice(0, 10) : '',
       licensed: Array.isArray(u.assignedLicenses) && u.assignedLicenses.length > 0,
       managerUpn: u.manager ? String(u.manager.userPrincipalName || u.manager.mail || '').toLowerCase() : '', managerName: u.manager ? u.manager.displayName || '' : '' }))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));

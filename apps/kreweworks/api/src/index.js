@@ -6,3 +6,8 @@ require('./functions/requests');
 require('./functions/admin');
 require('./functions/apply');
 require('./functions/service');
+// Optional modules; each answers 404 unless the client profile turns it on.
+require('./functions/performance');
+require('./functions/training');
+require('./functions/careers');
+require('./functions/self');

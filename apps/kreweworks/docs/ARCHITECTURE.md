@@ -41,8 +41,34 @@
 | `techtools` | optional NOIT Tech Tools page names for prefilled IT links (`addUser`, `modifyUser`, `removeUser`) |
 | `workflowHelp` | optional per-stage help text, keyed `"hire.started"` etc.; `{hrSystem}` and `{location}` are filled in |
 | `features.confidentialHires` | default `true` |
+| `features.performance`, `features.training`, `features.careers`, `features.selfService` | optional modules, all default `false`; a module's routes answer 404 while its feature is off |
+| `performance` | optional `reviewTypes` (`key`, `label`, `afterHireDays`, `anniversary`, `selfReview`), `ratingScale` (`value`, `label`), `acknowledgment` text |
+| `training` | optional `creditLabel` (for example "CLE hours"), `categories`, `formats`, `requireVerification` (default `true`: HR or the manager confirms each completion), `notifyOnAssign`, `maxEvidenceBytes` |
+| `careers` | optional `title`, `intro`, `consent`, `eeo`, `notify`, `maxBytes`, `dailyLimit`, `perSourceHourlyLimit`, `retentionDays` (unhired applicants are purged after this many days), `askLocation` |
 | `itPartner` | optional co-managed partner description shown to IT |
 | `initialAccess` | optional first access list (`upn`, `displayName`, `role`, optional `stores`); fills the access table only while it is empty, so later changes made in the portal stand |
+
+## Optional modules
+
+Four modules ship in the engine and stay off until a profile turns them on.
+
+- **Performance** (`features.performance`): an HR metric library, goals with check-ins, and
+  reviews that move from scheduled to in progress, shared, acknowledged and closed. Ratings stay
+  hidden from the employee until the reviewer shares the review, and HR notes are visible to HR
+  only. Review types can be scheduled from the hire date (`afterHireDays`) or on the anniversary.
+- **Training** (`features.training`): courses with credit hours and recurrence, scheduled sessions
+  with calendar (`.ics`) downloads, assignments by person, title, department or location, and
+  completion with evidence (PDF, image or Word) that HR or the manager verifies.
+- **Careers** (`features.careers`): a public page at `/careers` that accepts resumes without a job
+  application link, for an open posting or as a general application. File types are checked from
+  their bytes, a honeypot field and rate limits deter bots, and the sender's address is kept only
+  as a salted hash. HR reviews applicants, and one click turns an applicant into the hire form.
+- **Self-service** (`features.selfService`): adds the derived role `employee`. Nobody grants it.
+  A person signing in from the client tenant whose sign-in matches an active person's work email
+  gets it, sees only their own training, goals, reviews and calendar, and is refused (403) on every
+  route that does not opt in with `{ employee: true }`.
+
+Calendar entries are generated as `.ics` files, so no Graph calendar permission is needed.
 
 ## Data compatibility with the pilot deployment
 

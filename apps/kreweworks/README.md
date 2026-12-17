@@ -27,6 +27,10 @@ any client can run it from a profile.
   it lifts automatically when the employee starts.
 - Email at every hand-off from the client's support mailbox; never passwords, SSNs or screening detail.
 - A co-managed client's second IT partner can be copied on every IT hand-off (`mail.itCc`).
+- Optional modules, each turned on per client in the profile: performance metrics, goals and
+  reviews; a training calendar with assignments and verified completion; a public careers page that
+  accepts resumes without an application link; and employee self-service. See
+  `docs/ARCHITECTURE.md`.
 
 ## Layout
 

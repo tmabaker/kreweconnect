@@ -24,6 +24,8 @@ function route(handler, options) {
         caller = await resolveCaller(request);
         if (!caller) throw new HttpError(401, 'Sign in required.');
         if (!caller.role) throw new HttpError(403, 'Your account is signed in but has not been granted access to this portal. Ask HR or IT to add you.');
+        // Self-service employees reach only routes built for them.
+        if (caller.role === 'employee' && !opts.employee) throw new HttpError(403, 'This part of the portal is for HR, IT and managers.');
         if (opts.roles && !caller.can(opts.roles)) throw new HttpError(403, 'Your role does not allow this action.');
       }
       return await handler(request, context, caller);

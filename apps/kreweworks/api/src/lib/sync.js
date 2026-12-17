@@ -47,13 +47,13 @@ async function run() {
       const n = names(u);
       if (!n.firstName || !n.lastName) continue;
       jobs.push(() => people.create({ ...n, workEmail: email, entraId: u.id, storeId: storeFor(u), department: u.department, title: u.jobTitle,
-        employeeNumber: u.employeeId, mobile: directoryMobile(u), managerUpn: u.managerUpn, managerName: u.managerName, status: 'active', notes: 'Added from the company directory.' }, ACTOR).then(() => { created++; }));
+        employeeNumber: u.employeeId, mobile: directoryMobile(u), managerUpn: u.managerUpn, managerName: u.managerName, hireDate: u.hireDate || '', status: 'active', notes: 'Added from the company directory.' }, ACTOR).then(() => { created++; }));
       continue;
     }
     seen.add(p.id);
     if (p.status !== 'active') continue;
     const patch = { entraId: u.id, workEmail: p.workEmail || email, title: u.jobTitle || p.title, department: u.department || p.department,
-      managerUpn: u.managerUpn || p.managerUpn, managerName: u.managerName || p.managerName, employeeNumber: p.employeeNumber || u.employeeId, storeId: p.storeId || storeFor(u), mobile: directoryMobile(u) || p.mobile };
+      managerUpn: u.managerUpn || p.managerUpn, managerName: u.managerName || p.managerName, employeeNumber: p.employeeNumber || u.employeeId, storeId: p.storeId || storeFor(u), mobile: directoryMobile(u) || p.mobile, hireDate: p.hireDate || u.hireDate || '' };
     if (Object.keys(patch).some(k => (p[k] || '') !== (patch[k] || ''))) jobs.push(() => people.save(Object.assign(p, patch)).then(() => { updated++; }));
   }
   for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));

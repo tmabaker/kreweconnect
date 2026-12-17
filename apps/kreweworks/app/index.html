@@ -17,8 +17,13 @@
   </a>
   <nav class="topnav" id="topnav" aria-label="Main">
     <a href="#/" data-nav="home">Home</a>
-    <a href="#/requests" data-nav="requests">Requests</a>
-    <a href="#/people" data-nav="people">People</a>
+    <a href="#/requests" data-nav="requests" data-staff>Requests</a>
+    <a href="#/people" data-nav="people" data-staff>People</a>
+    <a href="#/my" data-nav="my" data-feature="performance,training">My work</a>
+    <a href="#/calendar" data-nav="calendar" data-feature="performance,training">Calendar</a>
+    <a href="#/performance" data-nav="performance" data-feature="performance" data-roles="manager">Performance</a>
+    <a href="#/training" data-nav="training" data-feature="training" data-roles="manager">Training</a>
+    <a href="#/applicants" data-nav="applicants" data-feature="careers" data-roles="hr">Applicants</a>
     <a href="#/help" data-nav="help">Help</a>
     <a href="#/admin" data-nav="admin" data-roles="hr,it,admin">Access</a>
   </nav>
@@ -42,6 +47,7 @@
   <span id="footOps">Powered by KreweWorks</span>
 </footer>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/modules.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

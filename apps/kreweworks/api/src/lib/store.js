@@ -6,7 +6,9 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 
-const TABLES = ['people', 'requests', 'events', 'access', 'settings'];
+// The last group backs the optional performance, training and careers modules. Tables are created on
+// first use, so a client that never turns a module on just carries a few empty tables.
+const TABLES = ['people', 'requests', 'events', 'access', 'settings', 'metrics', 'goals', 'reviews', 'courses', 'sessions', 'assignments', 'postings', 'candidates'];
 
 class MemoryStore {
   constructor(dataDir) {
