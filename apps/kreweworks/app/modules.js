@@ -488,11 +488,24 @@
   function applicantsPage(_, q) {
     q = q || {}; var tab = q.tab || 'applicants';
     var careersUrl = location.origin + '/careers';
-    var head = '<div class="page-head"><div><h1>Applicants</h1><p class="muted">Resumes sent through the careers page, whether or not the person was invited. Move a good fit straight into a hire request.</p></div></div>' +
+    var head = '<div class="page-head"><div><h1>Applicants</h1><p class="muted">Resumes sent through the careers page, whether or not the person was invited. Each one waits in screening until it passes the file checks and the malware scan; then you release it here and can move a good fit straight into a hire request.</p></div></div>' +
       '<div class="alert info">Public careers page: <a href="/careers" target="_blank" rel="noopener">' + esc(careersUrl) + '</a> <button class="btn btn-sm" id="copyCareers" type="button">Copy link</button><br><span class="small">Link it from the firm\'s website or share it anywhere. Anyone can send a resume there; no sign-in is needed.</span></div>' +
-      tabs([['applicants', 'Applicants'], ['postings', 'Open positions']], tab, '#/applicants');
+      tabs([['applicants', 'Applicants'], ['screening', 'Screening'], ['postings', 'Open positions']], tab, '#/applicants');
     var work;
-    if (tab === 'postings') {
+    if (tab === 'screening') {
+      work = api('GET', 'screening').then(function (r) {
+        var cls = { scanning: 'warn', clean: 'ok', blocked: 'danger', scan_failed: 'danger' };
+        function kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+        $main.innerHTML = head + (r.available ? '' : '<div class="alert warn">The screening area is not set up on this portal yet, so the careers page is not accepting resumes.</div>') +
+          '<div class="card"><div class="card-head"><h2>Screening</h2></div><p class="small muted">New submissions are kept apart from the portal until they pass two checks: the file content check (PDF, Word or text with no macros, scripts or embedded files) and the malware scan. Files cannot be opened here. Submissions not released within ' + esc(r.retentionDays) + ' days are deleted.</p>' +
+          table(['Applicant', 'Position', 'Received', 'File', 'Status', ''], r.value.map(function (x) {
+            return '<tr><td><strong>' + esc(x.name) + '</strong><div class="dim">' + esc(x.email) + '</div></td><td>' + esc(x.positionTitle) + '</td><td>' + esc(fmtDate(x.createdAt)) + '</td><td>' + esc(x.file.removed ? 'Deleted' : (x.file.name + ' · ' + kb(x.file.size))) + '</td><td>' + badge(x.stateLabel, cls[x.state]) + '</td><td>' +
+              (x.releasable ? '<button class="btn btn-sm btn-primary" data-rel="' + esc(x.id) + '">Release to applicants</button> ' : '') + '<button class="btn btn-sm" data-dis="' + esc(x.id) + '">Discard</button></td></tr>';
+          }), 'Nothing waiting in screening.') + '</div>';
+        $main.querySelectorAll('[data-rel]').forEach(function (b) { b.addEventListener('click', function () { api('POST', 'screening/' + encodeURIComponent(b.dataset.rel) + '/release', {}).then(function (res) { toast('Released to applicants'); location.hash = res.next; }).catch(fail); }); });
+        $main.querySelectorAll('[data-dis]').forEach(function (b) { b.addEventListener('click', function () { if (!confirm('Discard this submission and its file? This cannot be undone.')) return; api('DELETE', 'screening/' + encodeURIComponent(b.dataset.dis)).then(function () { toast('Discarded'); h.navigate(); }).catch(fail); }); });
+      });
+    } else if (tab === 'postings') {
       work = api('GET', 'postings').then(function (r) {
         $main.innerHTML = head + '<div class="card"><div class="card-head"><h2>Positions</h2><button class="btn btn-sm btn-primary" id="poNew">New posting</button></div><p class="small muted">Open positions appear on the careers page. Applicants can always send a general application too.</p>' +
           table(['Position', 'Department', V('location'), 'Type', 'Status', ''], r.value.map(function (p) { return '<tr><td><strong>' + esc(p.title) + '</strong></td><td>' + esc(p.department) + '</td><td>' + esc(h.storeName(p.storeId)) + '</td><td>' + esc(p.employmentType) + '</td><td>' + (p.open ? badge('Open', 'ok') : badge('Closed')) + '</td><td><button class="btn btn-sm" data-po="' + esc(p.id) + '">Edit</button> <a class="btn btn-sm" href="#/applicants?status=all&postingId=' + esc(p.id) + '">Applicants</a></td></tr>'; }), 'No positions posted. General applications still come in.') + '</div>';

@@ -3,22 +3,31 @@
 // posting or as a general application. HR reviews the applicant pool in the portal and can turn an
 // applicant into a hire request, which then follows the ordinary hire workflow.
 //
-// The intake is anonymous, so it is defensive: an allow list of file types checked by content, not just
-// by name; a size cap; a honeypot field; a per-source hourly cap and a daily cap; the source address is
-// kept only as a salted hash. Applicants not hired are deleted after the profile's retention period.
+// The intake is anonymous, so it is walled off. A submission lands in a separate intake store (its own
+// storage account in production, with Defender for Storage malware scanning on), never in the portal's
+// data. It must pass two checks before HR can release it into the applicant pool:
+//   1. the engine's content checks (resume-check.js): PDF, .docx or text only, no macros, scripts,
+//      embedded objects, remote content or encryption; failures are refused at the door and never stored;
+//   2. the malware scan, read from the blob index tag Defender writes ("No threats found").
+// Nobody can open a file while it is in the intake. Also: a honeypot field, a per-source hourly cap and a
+// daily cap, the source address kept only as a salted hash, and retention for both intake and applicants.
 const crypto = require('crypto');
-const { getStore } = require('./store');
+const { getStore, getIntakeStore } = require('./store');
+const check = require('./resume-check');
 const { newId } = require('./ids');
 const { HttpError } = require('./http');
 const data = require('./profile');
 const people = require('./people');
 const S = require('./scope');
 
-const PK = { postings: 'posting', candidates: 'candidate' };
+const PK = { postings: 'posting', candidates: 'candidate', intake: 'intake' };
 const STATUS = { new: 'New', reviewing: 'Reviewing', interview: 'Interview', hold: 'On hold', offer: 'Offer', hired: 'Moved to hire', declined: 'Not selected', withdrawn: 'Withdrawn' };
 const CLOSED = ['hired', 'declined', 'withdrawn'];
 
+const config = require('./config');
 const cfg = () => data.careers;
+// The scan can only be skipped in local development. A live site always waits for Defender.
+const scanMode = () => (config.isProduction || config.storageConnection ? 'defender' : cfg().malwareScan);
 
 // ---------- postings ----------
 async function listPostings() { return (await getStore().list('postings', PK.postings)).sort((a, b) => a.title.localeCompare(b.title)); }
@@ -50,16 +59,12 @@ function publicInfo(postings) {
   };
 }
 
-// Recognize the resume by its bytes. The name must agree with what the bytes are.
-function sniff(buf, name) {
-  const ext = (String(name).toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
-  const head = buf.subarray(0, 8);
-  if (head.subarray(0, 5).toString('latin1') === '%PDF-' && ext === 'pdf') return 'application/pdf';
-  if (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04 && ext === 'docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  if (head.toString('hex') === 'd0cf11e0a1b11ae1' && ext === 'doc') return 'application/msword';
-  if (head.subarray(0, 5).toString('latin1') === '{\\rtf' && ext === 'rtf') return 'application/rtf';
-  if (ext === 'txt' && !buf.includes(0)) return 'text/plain';
-  return '';
+const sniff = check.sniff;
+
+function intakeStore() {
+  const st = getIntakeStore();
+  if (!st) throw new HttpError(503, 'Online applications are not available right now. Please try again later.');
+  return st;
 }
 
 function sourceHash(ip) {
@@ -69,7 +74,7 @@ function sourceHash(ip) {
 
 // Counters live in the settings table: one row per source per hour, one row per day.
 async function rateCheck(hash) {
-  const store = getStore();
+  const store = intakeStore();
   const hour = new Date().toISOString().slice(0, 13).replace(/[-T]/g, '');
   const day = hour.slice(0, 8);
   const keys = [[`careers-src-${hash}-${hour}`, cfg().perSourceHourlyLimit, 'Too many submissions from this connection. Please try again later.'], [`careers-day-${day}`, cfg().dailyLimit, 'We are receiving a very high number of submissions. Please try again tomorrow.']];
@@ -104,25 +109,116 @@ async function submit(body, meta) {
   if (!rname || !r.dataBase64) throw new HttpError(400, 'Please attach your resume.');
   const buf = Buffer.from(String(r.dataBase64), 'base64');
   if (!buf.length || buf.length > cfg().maxBytes) throw new HttpError(413, `Your resume must be under ${Math.round(cfg().maxBytes / 1048576)} MB.`);
-  const contentType = sniff(buf, rname);
-  if (!contentType) throw new HttpError(415, 'Please send your resume as a PDF, Word document, RTF or plain text file.');
+  const store = intakeStore();
   const hash = sourceHash(meta && meta.ip);
   await rateCheck(hash);
+  // Content checks first: a file that fails is refused and never stored.
+  const inspected = check.inspect(buf, rname);
+  if (!inspected.ok) throw new HttpError(415, inspected.contentType
+    ? 'We could not accept this file because it contains active content (such as macros, scripts or embedded files). Please save your resume as a plain PDF or Word document and try again.'
+    : 'Please send your resume as a PDF, a Word document (.docx) or a plain text file.');
+  const contentType = inspected.contentType;
   const id = newId('AP');
-  const blob = `careers/${id}/${rname}`;
-  await getStore().putBlob(blob, buf, contentType);
+  const blob = `intake/${id}/${rname}`;
+  await store.putBlob(blob, buf, contentType);
   const now = new Date().toISOString();
   const storeId = cfg().askLocation && body.storeId && people.storeById(body.storeId) ? body.storeId : (posting ? posting.storeId : '');
   const c = {
     id, firstName, lastName, email, phone: people.normMobile(body.phone), linkedIn,
     postingId: posting ? posting.id : 'general', positionTitle: posting ? posting.title : S.text(body.positionInterest, 160) || 'General application',
     department: posting ? posting.department : '', storeId, message: S.text(body.message, 4000),
-    resume: { blob, name: rname, contentType, size: buf.length }, source: 'careers_page', status: 'new',
-    notes: [], history: [{ at: now, by: 'candidate', byName: 'Applicant', action: 'submitted', note: 'Submitted on the careers page' }],
+    resume: { blob, name: rname, contentType, size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') }, source: 'careers_page',
+    screening: { state: 'scanning', contentChecks: 'passed', malwareScan: scanMode() === 'defender' ? 'pending' : 'not_configured', checkedAt: now },
+    notes: [], history: [{ at: now, by: 'candidate', byName: 'Applicant', action: 'submitted', note: 'Submitted on the careers page; passed file content checks' }],
     consentAt: now, consentText: cfg().consent, sourceHash: hash, createdAt: now, updatedAt: now
   };
-  await getStore().upsert('candidates', PK.candidates, c.id, c);
+  if (scanMode() !== 'defender') c.screening.state = 'clean';
+  await store.upsert('intake', PK.intake, c.id, c);
   return { accepted: true, id, candidate: c };
+}
+
+// ---------- screening (the walled-off intake) ----------
+const SCREEN = { scanning: 'Waiting for malware scan', clean: 'Passed all checks', blocked: 'Blocked: malware found', scan_failed: 'Scan did not finish' };
+const TAG = 'malware scanning scan result';
+
+// Read Defender's verdict from the blob index tags and settle the item's state.
+async function refreshScan(item) {
+  const sc = item.screening || {};
+  if (sc.state !== 'scanning') return item;
+  const store = intakeStore();
+  const tags = await store.getBlobTags(item.resume.blob);
+  const key = tags && Object.keys(tags).find(k => k.toLowerCase() === TAG);
+  const result = key ? String(tags[key]) : '';
+  const now = new Date().toISOString();
+  if (/^no threats found$/i.test(result)) { sc.state = 'clean'; sc.malwareScan = 'no_threats_found'; }
+  else if (/^malicious$/i.test(result)) {
+    sc.state = 'blocked'; sc.malwareScan = 'malicious';
+    // Keep the record so HR knows a submission was stopped; the file itself goes at once.
+    await store.deleteBlob(item.resume.blob).catch(() => {});
+    item.resume = Object.assign({}, item.resume, { blob: '', removed: true });
+  } else if (result) { sc.state = 'scan_failed'; sc.malwareScan = result.toLowerCase().replace(/\s+/g, '_'); }
+  else if (Date.now() - Date.parse(item.createdAt) > 24 * 3600000) { sc.state = 'scan_failed'; sc.malwareScan = 'no_result_after_24_hours'; }
+  else return item;
+  sc.checkedAt = now; item.screening = sc; item.updatedAt = now;
+  await store.upsert('intake', PK.intake, item.id, item);
+  return item;
+}
+
+async function listIntake() {
+  const store = getIntakeStore();
+  if (!store) return { available: false, value: [] };
+  const rows = [];
+  for (const it of await store.list('intake', PK.intake)) rows.push(await refreshScan(it));
+  rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { available: true, value: rows };
+}
+async function getIntake(id) { const st = getIntakeStore(); return st ? st.get('intake', PK.intake, id) : null; }
+
+function intakeSummary(it) {
+  const sc = it.screening || {};
+  return { id: it.id, name: `${it.firstName} ${it.lastName}`, email: it.email, positionTitle: it.positionTitle, createdAt: it.createdAt,
+    file: { name: it.resume.name, contentType: it.resume.contentType, size: it.resume.size, removed: !!it.resume.removed },
+    state: sc.state, stateLabel: SCREEN[sc.state] || sc.state, contentChecks: sc.contentChecks, malwareScan: sc.malwareScan, releasable: sc.state === 'clean' };
+}
+
+// Move a screened submission into the applicant pool: copy the file into the portal's store, create the
+// applicant, then remove it from the intake.
+async function release(id, caller) {
+  const it = await getIntake(id);
+  if (!it) throw new HttpError(404, 'Submission not found.');
+  await refreshScan(it);
+  if ((it.screening || {}).state !== 'clean') throw new HttpError(409, 'This submission has not passed every check, so it cannot be released.');
+  const store = intakeStore();
+  const file = await store.getBlob(it.resume.blob);
+  if (!file) throw new HttpError(409, 'The file is missing from the intake.');
+  if (crypto.createHash('sha256').update(file.data).digest('hex') !== it.resume.sha256) throw new HttpError(409, 'The file changed after it was checked, so it cannot be released.');
+  const now = new Date().toISOString();
+  const blob = `careers/${it.id}/${it.resume.name}`;
+  await getStore().putBlob(blob, file.data, it.resume.contentType);
+  const c = Object.assign({}, it, { resume: Object.assign({}, it.resume, { blob }), status: 'new', updatedAt: now });
+  c.history = (it.history || []).concat({ at: now, by: caller.upn, byName: caller.name, action: 'released', note: `Released from screening (content checks passed; malware scan: ${String(it.screening.malwareScan).replace(/_/g, ' ')})` });
+  await getStore().upsert('candidates', PK.candidates, c.id, c);
+  await store.deleteBlob(it.resume.blob).catch(() => {});
+  await store.remove('intake', PK.intake, it.id);
+  return c;
+}
+
+async function discard(id) {
+  const it = await getIntake(id);
+  if (!it) throw new HttpError(404, 'Submission not found.');
+  const store = intakeStore();
+  if (it.resume && it.resume.blob) await store.deleteBlob(it.resume.blob).catch(() => {});
+  await store.remove('intake', PK.intake, it.id);
+}
+
+// Submissions nobody released are deleted after intakeRetentionDays.
+async function purgeIntake() {
+  const st = getIntakeStore();
+  if (!st) return { purged: 0 };
+  const cutoff = new Date(Date.now() - cfg().intakeRetentionDays * 86400000).toISOString();
+  let purged = 0;
+  for (const it of await st.list('intake', PK.intake)) if (it.createdAt < cutoff) { await discard(it.id); purged++; }
+  return { purged };
 }
 
 // ---------- HR review ----------
@@ -187,4 +283,4 @@ async function purgeExpired() {
   return { purged };
 }
 
-module.exports = { PK, STATUS, CLOSED, listPostings, getPosting, savePosting, publicInfo, submit, sniff, listCandidates, getCandidate, summarize, view, update, toPerson, remove, purgeExpired };
+module.exports = { PK, STATUS, CLOSED, SCREEN, listPostings, getPosting, savePosting, publicInfo, submit, sniff, listIntake, getIntake, intakeSummary, refreshScan, release, discard, purgeIntake, listCandidates, getCandidate, summarize, view, update, toPerson, remove, purgeExpired };

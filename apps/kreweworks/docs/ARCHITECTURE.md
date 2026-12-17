@@ -44,7 +44,7 @@
 | `features.performance`, `features.training`, `features.careers`, `features.selfService` | optional modules, all default `false`; a module's routes answer 404 while its feature is off |
 | `performance` | optional `reviewTypes` (`key`, `label`, `afterHireDays`, `anniversary`, `selfReview`), `ratingScale` (`value`, `label`), `acknowledgment` text |
 | `training` | optional `creditLabel` (for example "CLE hours"), `categories`, `formats`, `requireVerification` (default `true`: HR or the manager confirms each completion), `notifyOnAssign`, `maxEvidenceBytes` |
-| `careers` | optional `title`, `intro`, `consent`, `eeo`, `notify`, `maxBytes`, `dailyLimit`, `perSourceHourlyLimit`, `retentionDays` (unhired applicants are purged after this many days), `askLocation` |
+| `careers` | optional `title`, `intro`, `consent`, `eeo`, `notify`, `maxBytes`, `dailyLimit`, `perSourceHourlyLimit`, `retentionDays` (unhired applicants are purged after this many days), `askLocation`, `malwareScan` (`defender`, the default and the only value a live site honors, or `none` for local development), `intakeRetentionDays` (default 30) |
 | `itPartner` | optional co-managed partner description shown to IT |
 | `initialAccess` | optional first access list (`upn`, `displayName`, `role`, optional `stores`); fills the access table only while it is empty, so later changes made in the portal stand |
 
@@ -60,10 +60,22 @@ Four modules ship in the engine and stay off until a profile turns them on.
   with calendar (`.ics`) downloads, assignments by person, title, department or location, and
   completion with evidence (PDF, image or Word) that HR or the manager verifies.
 - **Careers** (`features.careers`): a public page at `/careers` that accepts resumes without a job
-  application link, for an open posting or as a general application. File types are checked from
-  their bytes, a honeypot field and rate limits deter bots, and the sender's address is kept only
-  as a salted hash. HR reviews applicants, and one click turns an applicant into the hire form.
-- **Self-service** (`features.selfService`): adds the derived role `employee`. Nobody grants it.
+  application link, for an open posting or as a general application. The intake is walled off: a
+  submission lands in a separate intake store (its own storage account, set by
+  `PORTAL_INTAKE_STORAGE_CONNECTION`), never in the portal's data, and nobody can open the file there.
+  It must pass two checks before HR can release it into the applicant pool:
+  1. **Content checks** at the door (`lib/resume-check.js`): PDF, .docx or plain text only, judged by
+     the bytes; legacy .doc and RTF refused; no macros, ActiveX, embedded or linked objects, remote
+     templates, DDE fields, PDF scripts, launch actions, attached files, data-submitting forms or
+     encryption, including inside compressed PDF object streams. A failing file is never stored.
+  2. **Malware scan** by Defender for Storage on the intake account, read from the blob index tag it
+     writes. "Malicious" deletes the file at once; no result in 24 hours marks the scan failed.
+  Release re-checks the file's SHA-256 against the one taken at submission, copies it into the
+  portal's store and removes it from the intake. Without an intake connection in production the
+  public form answers 503 (fail closed). A honeypot field and rate limits deter bots, and the
+  sender's address is kept only as a salted hash. One click turns an applicant into the hire form.
+- **Self-service** (`features.selfService`, optional and off for current clients, who show
+  employees their records in KreweConnect instead): adds the derived role `employee`. Nobody grants it.
   A person signing in from the client tenant whose sign-in matches an active person's work email
   gets it, sees only their own training, goals, reviews and calendar, and is refused (403) on every
   route that does not opt in with `{ employee: true }`.

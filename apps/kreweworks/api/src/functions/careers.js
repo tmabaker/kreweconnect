@@ -25,7 +25,7 @@ app.http('careers-apply', { methods: ['POST'], authLevel: 'anonymous', route: 'c
     const to = data.careers.notify.length ? data.careers.notify : [config.mail.hr];
     // Name and position only: the resume itself stays in the portal.
     await notify.simple({ to, subject: `New resume: ${c.firstName} ${c.lastName}, ${c.positionTitle}`, title: 'New resume received',
-      body: `<p><b>${notify.esc(`${c.firstName} ${c.lastName}`)}</b> sent a resume through the careers page for <b>${notify.esc(c.positionTitle)}</b>.</p>`, path: `#/applicants/${c.id}`, linkLabel: 'Review the applicant' }, context);
+      body: `<p><b>${notify.esc(`${c.firstName} ${c.lastName}`)}</b> sent a resume through the careers page for <b>${notify.esc(c.positionTitle)}</b>. It is in screening until it passes the malware scan; then you can release it to your applicants.</p>`, path: '#/applicants?tab=screening', linkLabel: 'Open screening' }, context);
   }
   return created({ accepted: true, message: 'Thank you. We received your resume and will be in touch if there is a fit.' });
 }, { anonymous: true }) });
@@ -42,9 +42,28 @@ async function purgeDaily(context) {
   const last = await getStore().get('settings', 'settings', key);
   if (last && last.day === S.today()) return;
   const r = await careers.purgeExpired();
-  await getStore().upsert('settings', 'settings', key, { day: S.today(), purged: r.purged, at: new Date().toISOString() });
-  if (r.purged && context) context.log(`careers retention: removed ${r.purged} applicant(s)`);
+  const i = await careers.purgeIntake();
+  await getStore().upsert('settings', 'settings', key, { day: S.today(), purged: r.purged, intakePurged: i.purged, at: new Date().toISOString() });
+  if ((r.purged || i.purged) && context) context.log(`careers retention: removed ${r.purged} applicant(s) and ${i.purged} unreleased submission(s)`);
 }
+
+// ---------- HR: screening (the walled-off intake) ----------
+// Metadata only. There is deliberately no route that serves a file while it is in screening.
+app.http('screening-list', { methods: ['GET'], authLevel: 'anonymous', route: 'screening', handler: gate(async (request, context) => {
+  await purgeDaily(context).catch(e => context.warn && context.warn('careers purge failed: ' + e.message));
+  const r = await careers.listIntake();
+  return ok({ available: r.available, count: r.value.length, value: r.value.map(careers.intakeSummary), states: careers.SCREEN, retentionDays: data.careers.intakeRetentionDays });
+}, HR) });
+
+app.http('screening-release', { methods: ['POST'], authLevel: 'anonymous', route: 'screening/{id}/release', handler: gate(async (request, context, caller) => {
+  const c = await careers.release(request.params.id, caller);
+  return ok({ applicantId: c.id, next: `#/applicants/${encodeURIComponent(c.id)}` });
+}, HR) });
+
+app.http('screening-discard', { methods: ['DELETE'], authLevel: 'anonymous', route: 'screening/{id}', handler: gate(async (request) => {
+  await careers.discard(request.params.id);
+  return ok({ removed: true });
+}, HR) });
 
 app.http('applicants-list', { methods: ['GET'], authLevel: 'anonymous', route: 'applicants', handler: gate(async (request, context) => {
   await purgeDaily(context).catch(e => context.warn && context.warn('careers purge failed: ' + e.message));

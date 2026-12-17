@@ -62,7 +62,12 @@ function careers(raw) {
     perSourceHourlyLimit: Number(r.perSourceHourlyLimit) > 0 ? Number(r.perSourceHourlyLimit) : 5,
     // Applicants not hired are deleted (resume included) after this many days. 0 keeps them until HR deletes them.
     retentionDays: Number(r.retentionDays) >= 0 && r.retentionDays !== undefined ? Number(r.retentionDays) : 365,
-    askLocation: r.askLocation !== false
+    askLocation: r.askLocation !== false,
+    // How the intake's second check works. 'defender': wait for Defender for Storage's scan result on the
+    // intake storage account. 'none' skips it (local development only; never for a live client).
+    malwareScan: r.malwareScan === 'none' ? 'none' : 'defender',
+    // Submissions nobody released are deleted from the intake after this many days.
+    intakeRetentionDays: Number(r.intakeRetentionDays) > 0 ? Number(r.intakeRetentionDays) : 30
   };
 }
 
