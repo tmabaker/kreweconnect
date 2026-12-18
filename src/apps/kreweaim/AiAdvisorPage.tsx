@@ -186,13 +186,12 @@ function OptionDetail({ s, showWhy = true }: { s: Scored; showWhy?: boolean }) {
       ))}
       <Text size={200}>
         <strong>Business plans:</strong> {o.businessPlans}
-        {o.personalPlans && (
-          <>
-            {" "}
-            <strong>Personal plans:</strong> {o.personalPlans}
-          </>
-        )}
       </Text>
+      {o.personalPlans && (
+        <Text size={200} className={styles.caution}>
+          <strong>Not for business:</strong> {o.personalPlans}
+        </Text>
+      )}
       <div className={styles.links}>
         {o.resources.map((r) => (
           <Link key={r.url} href={r.url} target="_blank" rel="noopener noreferrer">
@@ -341,7 +340,7 @@ export function AiAdvisorPage() {
 
       <Card>
         <div className={styles.section}>
-          <Title3>Personal or business plan?</Title3>
+          <Title3>Business plans only</Title3>
           <Text weight="semibold">{result.plan.headline}</Text>
           <ul className={styles.list}>
             {result.plan.points.map((p) => (

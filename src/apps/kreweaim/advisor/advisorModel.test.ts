@@ -86,10 +86,28 @@ describe("KreweAIM Advisor", () => {
     expect(recommend(base).path.flatMap((s) => s.options)).not.toContain("private_models");
   });
 
-  it("allows a personal plan only for one person with no company information", () => {
-    expect(recommend({ ...base, scope: "me", data: "public" }).plan.verdict).toBe("personal_ok");
-    expect(recommend({ ...base, scope: "me", data: "internal" }).plan.verdict).toBe("business");
-    expect(recommend({ ...base, scope: "team", data: "public" }).plan.verdict).toBe("business");
+  it("never recommends a personal subscription for business information, even for one person and public information", () => {
+    for (const scope of ["me", "team", "company"] as const) {
+      for (const data of ["public", "internal", "confidential", "regulated"] as const) {
+        const plan = recommend({ ...base, scope, data }).plan;
+        expect(plan.verdict).toBe("business");
+        expect(plan.points[0]).toMatch(/Never put business information/);
+      }
+    }
+    expect(recommend({ ...base, scope: "me" }).plan.points.join(" ")).toMatch(/Working on your own still counts/);
+  });
+
+  it("names personal plans only as a warning", () => {
+    for (const o of Object.values(OPTIONS)) {
+      if (o.personalPlans) expect(o.personalPlans).toMatch(/Keep every piece of business information out of them/);
+    }
+  });
+
+  it("names the agent runtimes and vendor agents NOIT works with", () => {
+    expect(OPTIONS.custom_agents.summary).toMatch(/OpenClaw, NVIDIA NemoClaw, Hermes Agent/);
+    expect(OPTIONS.custom_agents.summary).toMatch(/Codex and Dots/);
+    expect(OPTIONS.custom_agents.summary).toMatch(/Claude and Duet/);
+    expect(OPTIONS.custom_agents.summary).not.toMatch(/NeuroClaw/);
   });
 
   it("flags personal accounts already in use for work", () => {

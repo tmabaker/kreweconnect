@@ -208,6 +208,7 @@ export interface OptionInfo {
   vendor: string;
   tier: Tier;
   summary: string;
+  /** Named only to steer people away: personal plans are never for business information (Tammy, 2026-12-18). */
   personalPlans: string | null;
   businessPlans: string;
   resources: Resource[];
@@ -217,13 +218,12 @@ export interface OptionInfo {
  * Open source agent runtimes and the AI providers they can route to. Kept as
  * data so the list can change without touching the scoring.
  */
-export const AGENT_RUNTIMES = ["OpenClaw", "Hermes Agent", "NeuroClaw"];
+export const AGENT_RUNTIMES = ["OpenClaw", "NVIDIA NemoClaw", "Hermes Agent"];
 export const AGENT_PROVIDERS = [
-  "OpenAI (ChatGPT and Codex)",
-  "Anthropic (Claude)",
+  "OpenAI (ChatGPT, Codex and Dots)",
+  "Anthropic (Claude and Duet)",
   "xAI (Grok)",
   "Meta (Muse)",
-  "Dots",
   "private models on your own hardware",
 ];
 
@@ -264,8 +264,8 @@ export const OPTIONS: Record<OptionKey, OptionInfo> = {
     vendor: "OpenAI",
     tier: "second",
     summary:
-      "A broad, flexible assistant. Strong at research, everyday writing, data analysis, images and voice, with Codex for software work. Works the same whatever email system you use.",
-    personalPlans: "Plus or Pro, for one person's own learning and personal projects.",
+      "A broad, flexible assistant. Strong at research, everyday writing, data analysis, images and voice, with Codex for software work and Dots, OpenAI's always on agents. Works the same whatever email system you use.",
+    personalPlans: "Plus and Pro are personal plans. Keep every piece of business information out of them.",
     businessPlans: "ChatGPT Business for teams, or ChatGPT Enterprise for larger organizations.",
     resources: [
       { label: "OpenAI Academy", url: "https://academy.openai.com/" },
@@ -279,8 +279,8 @@ export const OPTIONS: Record<OptionKey, OptionInfo> = {
     vendor: "Anthropic",
     tier: "second",
     summary:
-      "A careful, thorough assistant. Strong at long documents, writing in your own voice, analysis that shows its reasoning, and code through Claude Code. Works the same whatever email system you use.",
-    personalPlans: "Pro or Max, for one person's own learning and personal projects.",
+      "A careful, thorough assistant. Strong at long documents, writing in your own voice, analysis that shows its reasoning, code through Claude Code, and Duet, Anthropic's proactive work agent. Works the same whatever email system you use.",
+    personalPlans: "Pro and Max are personal plans. Keep every piece of business information out of them.",
     businessPlans: "Claude Team for teams, or Claude Enterprise for larger organizations.",
     resources: [
       { label: "Anthropic Academy", url: "https://www.anthropic.com/learn" },
@@ -297,6 +297,7 @@ export const OPTIONS: Record<OptionKey, OptionInfo> = {
     businessPlans: "Built, secured and run as a project with your IT partner. AI usage is billed by what the agents actually use.",
     resources: [
       { label: "OpenClaw", url: "https://openclaw.ai/" },
+      { label: "NVIDIA NemoClaw", url: "https://docs.nvidia.com/nemoclaw/index.html" },
       { label: "Hermes Agent documentation", url: "https://hermes-agent.nousresearch.com/docs" },
     ],
   },
@@ -415,6 +416,9 @@ function scoreOption(key: OptionKey, a: Answers): Scored {
         add(-10);
         cautions.push("Only the enterprise plan, with the right agreements in place, should see regulated information.");
       }
+      cautions.push(
+        `${isClaude ? "Duet" : "Dots"} can act on your behalf. Decide in the admin settings who gets it before you roll the plan out.`
+      );
       break;
     }
     case "custom_agents": {
@@ -461,7 +465,8 @@ export interface PathStep {
 }
 
 export interface PlanAdvice {
-  verdict: "personal_ok" | "business";
+  /** Always "business": NOIT steers everyone away from personal subscriptions for any business information. */
+  verdict: "business";
   headline: string;
   points: string[];
 }
@@ -536,31 +541,25 @@ export function missingQuestions(a: Answers): QuestionId[] {
 }
 
 function planAdvice(a: Answers): PlanAdvice {
-  const companyData = !!a.data && a.data !== "public";
-  const points: string[] = [];
-  let verdict: PlanAdvice["verdict"];
-  let headline: string;
-  if (a.scope === "me" && !companyData) {
-    verdict = "personal_ok";
-    headline = "A personal plan is fine for learning on your own.";
-    points.push("Keep company and client information out of it. Personal plans are governed by your own account settings, and your information may be used to improve the models unless you turn that off.");
-    points.push("Move to a business plan the moment company information or coworkers are involved.");
-  } else {
-    verdict = "business";
-    headline = "Use a business plan, not personal accounts.";
-    points.push("Business plans keep your company's information out of model training by default.");
-    points.push("An administrator controls who has access, and can remove it the day someone leaves.");
-    points.push("Company work stays in company accounts, where your retention and security rules apply.");
+  // Any business information means a business plan, without exception (Tammy, 2026-12-18).
+  const points: string[] = [
+    "Personal subscriptions are for personal life only. Never put business information into one, even something that seems harmless like an email draft or a meeting note.",
+    "Business plans keep your company's information out of model training by default.",
+    "An administrator controls who has access, and can remove it the day someone leaves.",
+    "Company work stays in company accounts, where your retention and security rules apply.",
+  ];
+  if (a.scope === "me") {
+    points.push("Working on your own still counts. NOIT Group can help you choose a business plan sized for one person.");
   }
   if (a.data === "regulated") {
     points.push("Before any regulated information goes in, confirm the plan includes the agreements your industry requires, such as a business associate agreement for health information. Enterprise plans or private models are usually the answer.");
   }
   if (a.personal === "yes") {
-    points.push("People are already using personal accounts for work. Put a written AI policy in place and move that work into company accounts.");
+    points.push("People are already using personal accounts for work. Move that work into company accounts now, and put a written AI policy in place so it stays there.");
   } else if (a.personal === "unsure") {
     points.push("It is worth finding out whether people use personal AI accounts for work. Most companies discover some.");
   }
-  return { verdict, headline, points };
+  return { verdict: "business", headline: "Use a business plan for any business information.", points };
 }
 
 /** The ladder: where to start, what to add, and where to grow, built from the scores. */
