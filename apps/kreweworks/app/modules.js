@@ -553,6 +553,133 @@
     });
   }
 
+  // ---------- evaluations (reviewers answer questionnaires; HR collects them by cycle) ----------
+  function evalBadge(e) { return badge(e.statusLabel || e.status, { assigned: 'neutral', draft: 'warn', submitted: 'ok', withdrawn: 'neutral' }[e.status] || 'neutral') + (e.overdue ? ' ' + badge('Overdue', 'danger') : ''); }
+  function evaluationsPage(_, q) {
+    var tab = q.tab || (can('hr') ? 'cycles' : 'mine');
+    var head = '<div class="page-head"><div><h1>Evaluations</h1><p class="muted">Questionnaires reviewers fill about colleagues. Only HR reads the answers; the person evaluated sees the review written from them.</p></div><div class="actions">' + (can('hr') ? '<button class="btn btn-sm btn-primary" id="ecNew">New cycle</button>' : '') + '</div></div>' +
+      (can('hr') ? tabs([['cycles', 'Cycles'], ['mine', 'Assigned to you']], tab, '#/evaluations') : '');
+    var work;
+    if (tab === 'cycles' && can('hr')) {
+      work = api('GET', 'evaluations/cycles').then(function (r) {
+        $main.innerHTML = head + '<div class="card">' + table(['Cycle', 'Due', 'Reviewers', 'People', 'Submitted', 'Status'], r.value.map(function (c) { return row(['<strong>' + esc(c.name) + '</strong>', esc(fmtDate(c.dueDate)), esc(c.reviewers), esc(c.people), esc(c.submitted + ' of ' + c.assigned), badge(c.status === 'open' ? 'Open' : 'Closed', c.status === 'open' ? 'hire' : 'neutral')], '#/evaluations/cycles/' + c.id); }), 'No cycles yet. Start one for the next review season.') + '</div>';
+      });
+    } else {
+      work = api('GET', 'evaluations/mine?state=' + (q.state || 'open')).then(function (r) {
+        $main.innerHTML = head + '<div class="card"><div class="card-head"><h2>Assigned to you</h2>' + select('emState', [{ v: 'open', l: 'To do' }, { v: 'all', l: 'All' }], q.state || 'open') + '</div>' +
+          table(['Person', 'Form', 'Cycle', 'Due', 'Status'], r.value.map(function (e) { return row(['<strong>' + esc(e.personName) + '</strong><div class="dim">' + esc(e.personTitle || '') + '</div>', esc(e.formLabel), esc(e.cycleName), esc(fmtDate(e.dueDate)), evalBadge(e)], '#/evaluations/item/' + e.id); }), 'Nothing to evaluate right now.') + '</div>';
+        on('emState', 'change', function () { location.hash = '#/evaluations?tab=mine&state=' + val('emState'); });
+      });
+    }
+    return work.then(function () { bindTabs(); h.bindRowLinks(); on('ecNew', 'click', function () { cyclePanel(null); }); });
+  }
+  function cyclePanel(c) {
+    c = c || {};
+    panel(c.id ? 'Edit cycle' : 'New evaluation cycle', field('Name', input('ecName', c.name || '', 'text', ' placeholder="2027 annual evaluations"')) + field('Due date', input('ecDue', c.dueDate || '', 'date')) +
+      field('Instructions for reviewers <span class="opt">(optional)</span>', area('ecInst', c.instructions || '', 4), 'Sent with the assignment email and shown above each evaluation.'), '<button class="btn btn-primary" id="ecSave">Save</button>');
+    on('ecSave', 'click', function () {
+      api(c.id ? 'PATCH' : 'POST', 'evaluations/cycles' + (c.id ? '/' + c.id : ''), { name: val('ecName'), dueDate: val('ecDue'), instructions: val('ecInst') }).then(function (r) { toast('Saved'); closePanel(); location.hash = '#/evaluations/cycles/' + r.cycle.id; h.navigate(); }).catch(fail);
+    });
+  }
+  function assignPanel(c, forms) {
+    var formOpts = forms.map(function (f) { return { v: f.key, l: f.label }; });
+    panel('Assign evaluations', h.directoryPicker('asRev', 'Reviewer', true) +
+      field('Default form', select('asForm', formOpts, formOpts.length ? formOpts[0].v : ''), 'Change the form per person below, for example the long form for people in the reviewer\'s group and the short form for everyone else.') +
+      field('Find people', input('asQ', '', 'search', ' placeholder="Filter by name, title or department"')) + '<div id="asList" class="dim">Loading people…</div>' +
+      '<label class="check"><input type="checkbox" id="asNotify" checked> Email the reviewer their list</label>', '<button class="btn btn-primary" id="asSave">Assign</button>');
+    h.bindDirectoryPicker('asRev');
+    var list = [];
+    api('GET', 'people?status=active').then(function (r) {
+      list = r.value;
+      function draw() {
+        var qv = val('asQ').toLowerCase();
+        document.getElementById('asList').innerHTML = '<table class="list"><thead><tr><th></th><th>Person</th><th>Form</th></tr></thead><tbody>' + list.map(function (p, i) {
+          var txt = (p.firstName + ' ' + p.lastName + ' ' + (p.title || '') + ' ' + (p.department || '')).toLowerCase();
+          return '<tr' + (qv && txt.indexOf(qv) < 0 ? ' hidden' : '') + '><td><input type="checkbox" data-as="' + i + '"' + (p._on ? ' checked' : '') + '></td><td>' + esc(p.firstName + ' ' + p.lastName) + '<div class="dim">' + esc([p.title, p.department].filter(Boolean).join(' · ')) + '</div></td><td>' + select('asF' + i, formOpts, p._form || val('asForm')) + '</td></tr>';
+        }).join('') + '</tbody></table>';
+        document.querySelectorAll('[data-as]').forEach(function (b) { b.addEventListener('change', function () { list[b.dataset.as]._on = b.checked; }); });
+        list.forEach(function (p, i) { on('asF' + i, 'change', function () { p._form = val('asF' + i); }); });
+      }
+      draw(); on('asQ', 'input', draw); on('asForm', 'change', function () { list.forEach(function (p) { p._form = ''; }); draw(); });
+    }).catch(fail);
+    on('asSave', 'click', function () {
+      var upn = val('asRevUpn');
+      if (!upn) return toast('Choose the reviewer.', true);
+      var items = list.map(function (p, i) { return p._on ? { reviewerUpn: upn, reviewerName: val('asRevName'), personId: p.id, formKey: val('asF' + i) || val('asForm') } : null; }).filter(Boolean);
+      if (!items.length) return toast('Tick the people this reviewer evaluates.', true);
+      api('POST', 'evaluations/cycles/' + c.id + '/assign', { items: items, notify: val('asNotify') === true }).then(function (r) { resultToast(r, 'evaluation'); closePanel(); h.navigate(); }).catch(fail);
+    });
+  }
+  function cyclePage(id) {
+    return Promise.all([api('GET', 'evaluations/cycles/' + encodeURIComponent(id)), api('GET', 'evaluations/forms')]).then(function (res) {
+      var d = res[0], c = d.cycle, forms = res[1].value, open = c.status === 'open';
+      var byPerson = {};
+      d.evaluations.forEach(function (e) { if (e.status === 'withdrawn') return; var p = byPerson[e.personId] = byPerson[e.personId] || { id: e.personId, name: e.personName, title: e.personTitle, n: 0, done: 0 }; p.n++; if (e.status === 'submitted') p.done++; });
+      var peopleRows = Object.keys(byPerson).map(function (k) { return byPerson[k]; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+      $main.innerHTML = '<div class="page-head"><div><h1>' + esc(c.name) + ' ' + badge(open ? 'Open' : 'Closed', open ? 'hire' : 'neutral') + '</h1><p class="muted">Due ' + esc(fmtDate(c.dueDate)) + '</p></div><div class="actions">' +
+        (open ? '<button class="btn btn-sm btn-primary" id="ecAssign">Assign evaluations</button><button class="btn btn-sm" id="ecRemind">Remind reviewers</button>' : '') + '<button class="btn btn-sm" id="ecEdit">Edit</button><button class="btn btn-sm" id="ecToggle">' + (open ? 'Close cycle' : 'Reopen cycle') + '</button><a class="btn btn-sm" href="/api/export/evaluations/' + esc(c.id) + '.csv">Export answers</a></div></div>' +
+        (c.instructions ? '<div class="alert info" style="white-space:pre-wrap">' + esc(c.instructions) + '</div>' : '') +
+        '<div class="row"><div class="col card"><h2>Reviewers</h2>' + table(['Reviewer', 'Submitted'], d.progress.map(function (p) { return row([esc(p.reviewerName) + '<div class="dim">' + esc(p.reviewerUpn) + '</div>', esc(p.submitted + ' of ' + p.assigned)]); }), 'Nobody assigned yet.') + '</div>' +
+        '<div class="col card"><h2>People evaluated</h2>' + table(['Person', 'Submitted', ''], peopleRows.map(function (p) { return row(['<strong>' + esc(p.name) + '</strong><div class="dim">' + esc(p.title || '') + '</div>', esc(p.done + ' of ' + p.n), p.done ? '<span class="link">Read roll-up</span>' : ''], p.done ? '#/evaluations/cycles/' + c.id + '/people/' + p.id : ''); }), 'Nobody yet.') + '</div></div>' +
+        '<div class="card"><h2>All evaluations</h2>' + table(['Person', 'Reviewer', 'Form', 'Status', ''], d.evaluations.map(function (e) {
+          var b = [];
+          if (e.status === 'submitted') b.push('<button class="btn btn-sm" data-ev-act="reopen" data-ev="' + esc(e.id) + '">Reopen</button>');
+          if (e.status !== 'withdrawn') b.push('<button class="btn btn-sm btn-danger" data-ev-act="withdraw" data-ev="' + esc(e.id) + '">Withdraw</button>');
+          return row([esc(e.personName), esc(e.reviewerName), esc(e.formLabel), evalBadge(e), b.join(' ')]);
+        }), 'Nothing assigned yet.') + '</div>';
+      h.bindRowLinks();
+      on('ecAssign', 'click', function () { assignPanel(c, forms); });
+      on('ecEdit', 'click', function () { cyclePanel(c); });
+      on('ecToggle', 'click', function () { api('PATCH', 'evaluations/cycles/' + c.id, { status: open ? 'closed' : 'open' }).then(function () { toast(open ? 'Closed. Reviewers can no longer answer.' : 'Reopened'); h.navigate(); }).catch(fail); });
+      on('ecRemind', 'click', function () { api('POST', 'evaluations/cycles/' + c.id + '/remind', {}).then(function (r) { toast('Reminded ' + r.reviewers + ' reviewer' + (r.reviewers === 1 ? '' : 's') + (r.sent < r.reviewers ? ' (mail is off or failed for some)' : '')); }).catch(fail); });
+      $main.querySelectorAll('[data-ev-act]').forEach(function (b) { b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (b.dataset.evAct === 'withdraw' && !confirm('Withdraw this evaluation? The reviewer will no longer see it.')) return;
+        api('POST', 'evaluations/item/' + b.dataset.ev + '/actions/' + b.dataset.evAct, {}).then(function () { toast('Saved'); h.navigate(); }).catch(fail);
+      }); });
+    });
+  }
+  function rollupPage(cycleId, _q, personId) {
+    return api('GET', 'evaluations/cycles/' + encodeURIComponent(cycleId) + '/rollup/' + encodeURIComponent(personId)).then(function (d) {
+      var section = '';
+      var body = d.questions.map(function (q) {
+        var headHtml = q.section && q.section !== section ? '<h2>' + esc(q.section) + '</h2>' : '';
+        section = q.section || section;
+        var counts = q.kind === 'choice' ? '<p>' + q.options.map(function (o) { return badge(o + ': ' + (q.counts[o] || 0), q.counts[o] ? 'hire' : 'neutral'); }).join(' ') + '</p>' : '';
+        return headHtml + '<div class="card"><h3>' + esc(q.text) + '</h3>' + counts + (q.responses.length ? '<ul class="timeline">' + q.responses.map(function (r) { return '<li><div class="when">' + esc(r.reviewerName) + '</div><div>' + (r.value && q.kind === 'choice' ? '<strong>' + esc(r.value) + '</strong> ' : '') + '<div class="note" style="white-space:pre-wrap">' + esc(q.kind === 'text' ? r.value : r.comment || '') + '</div></div></li>'; }).join('') + '</ul>' : '<p class="dim">No answers.</p>') + '</div>';
+      }).join('');
+      $main.innerHTML = '<div class="page-head"><div><h1>' + esc(d.personName) + '</h1><p class="muted">' + esc(d.cycle.name) + ' · ' + d.submitted + ' submitted' + (d.pending ? ', ' + d.pending + ' still out' : '') + (d.personTitle ? ' · ' + esc(d.personTitle) : '') + '</p></div><div class="actions"><a class="btn btn-sm" href="#/evaluations/cycles/' + esc(d.cycle.id) + '">Back to the cycle</a><button class="btn btn-sm" data-print>Print</button></div></div>' +
+        '<div class="alert info">For HR. Use these answers to write the review the employee sees. Do not share this page with the person evaluated.</div>' + body;
+    });
+  }
+  function evaluationPage(id) {
+    return api('GET', 'evaluations/item/' + encodeURIComponent(id)).then(function (d) {
+      var e = d.evaluation, f = e.form || { questions: [] }, edit = d.canAnswer, section = '';
+      var qs = f.questions.map(function (q, i) {
+        var a = e.answers[q.key] || {};
+        var headHtml = q.section && q.section !== section ? '<h2>' + esc(q.section) + '</h2>' : '';
+        section = q.section || section;
+        var inner;
+        if (q.kind === 'choice') inner = '<div class="radios">' + q.options.map(function (o) { return '<label class="check"><input type="radio" name="q' + i + '" value="' + esc(o) + '"' + (a.value === o ? ' checked' : '') + (edit ? '' : ' disabled') + '> ' + esc(o) + '</label>'; }).join(' ') + '</div>' + (q.comment ? field('Comments', edit ? area('qc' + i, a.comment, 2) : '<div style="white-space:pre-wrap">' + esc(a.comment || '') + '</div>') : '');
+        else inner = edit ? area('qt' + i, a.value, 4) : '<div style="white-space:pre-wrap">' + esc(a.value || '') + '</div>';
+        return headHtml + '<div class="field"><label>' + esc(q.text) + (q.required ? ' <span class="req">*</span>' : '') + '</label>' + (q.help ? '<div class="hint">' + esc(q.help) + '</div>' : '') + inner + '</div>';
+      }).join('');
+      $main.innerHTML = '<div class="page-head"><div><h1>' + esc(e.formLabel) + ': ' + esc(e.personName) + ' ' + evalBadge(e) + '</h1><p class="muted">' + esc([e.personTitle, e.hireDate ? 'Hired ' + fmtDate(e.hireDate) : '', d.cycle ? d.cycle.name : '', 'Due ' + fmtDate(e.dueDate)].filter(Boolean).join(' · ')) + '</p></div><div class="actions"><button class="btn btn-sm" data-print>Print</button></div></div>' +
+        (d.cycle && d.cycle.instructions ? '<div class="alert info" style="white-space:pre-wrap">' + esc(d.cycle.instructions) + '</div>' : '') + (f.intro ? '<p>' + esc(f.intro) + '</p>' : '') +
+        '<div class="card">' + qs + (edit ? '<div class="actions"><button class="btn" id="evDraft">Save draft</button><button class="btn btn-primary" id="evSubmit">Submit to HR</button></div><p class="small muted">Your answers go to HR only. ' + esc(e.personName.split(' ')[0]) + ' does not see this evaluation.</p>' : (e.status === 'submitted' ? '<p class="small muted">Submitted ' + esc(fmtWhen(e.submittedAt)) + '. Ask HR to reopen it if you need to change an answer.</p>' : '')) + '</div>';
+      function answers() {
+        var out = {};
+        f.questions.forEach(function (q, i) {
+          if (q.kind === 'choice') { var c = document.querySelector('input[name="q' + i + '"]:checked'); out[q.key] = { value: c ? c.value : '', comment: q.comment ? val('qc' + i) : '' }; }
+          else out[q.key] = { value: val('qt' + i) };
+        });
+        return out;
+      }
+      on('evDraft', 'click', function () { api('POST', 'evaluations/item/' + e.id + '/answers', { answers: answers() }).then(function () { toast('Draft saved'); }).catch(fail); });
+      on('evSubmit', 'click', function () { if (!confirm('Submit this evaluation to HR? You cannot change it afterward unless HR reopens it.')) return; api('POST', 'evaluations/item/' + e.id + '/answers', { answers: answers(), submit: true }).then(function () { toast('Submitted'); location.hash = '#/evaluations?tab=mine'; }).catch(fail); });
+    });
+  }
+
   // ---------- person page panel ----------
   function personPanel(p, el) {
     if (!(F.performance || F.training) || !can('manager')) return;
@@ -575,7 +702,8 @@
 
   var routes = [];
   if (F.performance || F.training) routes.push([/^#\/my\/?$/, myWork], [/^#\/calendar\/?$/, calendarView]);
-  if (F.performance) routes.push([/^#\/performance\/?$/, performancePage], [/^#\/performance\/reviews\/([^/?]+)$/, reviewPage]);
+  if (F.performance) routes.push([/^#\/performance\/?$/, performancePage], [/^#\/performance\/reviews\/([^/?]+)$/, reviewPage],
+    [/^#\/evaluations\/?$/, evaluationsPage], [/^#\/evaluations\/cycles\/([^/?]+)\/people\/([^/?]+)$/, rollupPage], [/^#\/evaluations\/cycles\/([^/?]+)$/, cyclePage], [/^#\/evaluations\/item\/([^/?]+)$/, evaluationPage]);
   if (F.training) routes.push([/^#\/training\/?$/, trainingPage], [/^#\/training\/assignments\/([^/?]+)$/, assignmentPage], [/^#\/training\/sessions\/([^/?]+)$/, sessionPage]);
   if (F.careers) routes.push([/^#\/applicants\/?$/, applicantsPage], [/^#\/applicants\/([^/?]+)$/, applicantPage]);
   return { routes: routes, personPanel: personPanel };

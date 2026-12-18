@@ -8,7 +8,7 @@ const config = require('./config');
 
 // The last group backs the optional performance, training and careers modules. Tables are created on
 // first use, so a client that never turns a module on just carries a few empty tables.
-const TABLES = ['people', 'requests', 'events', 'access', 'settings', 'metrics', 'goals', 'reviews', 'courses', 'sessions', 'assignments', 'postings', 'candidates'];
+const TABLES = ['people', 'requests', 'events', 'access', 'settings', 'metrics', 'goals', 'reviews', 'courses', 'sessions', 'assignments', 'postings', 'candidates', 'evalcycles', 'evaluations'];
 
 // The careers intake (public resume drop) lives in its own store, ideally its own storage account
 // with Defender for Storage malware scanning, so nothing anonymous ever writes to the portal's data.

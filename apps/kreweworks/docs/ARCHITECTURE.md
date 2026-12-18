@@ -102,6 +102,37 @@ This works whether or not `features.selfService` is on; it needs only performanc
 
 Calendar entries are generated as `.ics` files, so no Graph calendar permission is needed.
 
+### Evaluations: reviewers answer questionnaires, HR reads them together
+
+Many firms already review people this way on paper: HR opens a season, each reviewer gets a list of the
+people they evaluate with a long or short form per person, and the answers come back to HR. KreweWorks
+keeps that shape.
+
+- **Forms live in the profile** (`performance.evaluationForms`, `performance.answerScales`). A question is
+  a `choice` on a named answer scale (optionally with a comment box), free `text`, or `values`, which
+  expands into one choice row per entry in `performance.firmValues`. Without forms in the profile, a
+  generic standard and short form apply.
+- **Cycles** (`evaluations/cycles`, HR only) carry a name, due date and instructions. HR assigns
+  `{ reviewerUpn, personId, formKey }` rows, or every listed reviewer to a group with one form. Self,
+  former staff and duplicates are skipped and reported. Reviewers get one email with their count.
+- **Reviewers answer** at `evaluations/mine` and `evaluations/item/{id}`, in the portal or through
+  KreweConnect My Work (these three routes are employee routes; nothing else under `evaluations/` is).
+  Submitting locks the answers until HR reopens. A closed cycle takes no answers.
+- **Confidentiality.** Only HR and the reviewer see an evaluation. The person evaluated never does: they
+  see the review HR or their manager writes from the roll-up (`evaluations/cycles/{id}/rollup/{personId}`,
+  answer counts per option plus every comment, HR only). `evaluations/cycles/{id}/export` gives HR every
+  answer as CSV.
+- **Upward evaluations** (staff rating an administrator) are an ordinary form marked `upward: true`.
+
+### Firm-wide review dates and the payroll export
+
+A review type with `fixedDate: "MM-DD"` (for example `"01-01"`) is suggested for everyone on that date each
+year instead of on each hire anniversary. `export/payroll-reviews.csv` (HR) lists shared, acknowledged and
+closed reviews in the column layout payroll systems import: Employee ID, Current Review Date, Next Review
+Date, Reason, Rating, then blank pay columns, because the portal holds no pay. `performance.payrollExport`
+sets the reason text, the months to the next review and the rating label per scale value; those labels must
+match the payroll system's own rating table exactly.
+
 ## Data compatibility with the pilot deployment
 
 The engine keeps the pilot portal's storage shape (`storeId`, the `people` / `requests` / `events` /

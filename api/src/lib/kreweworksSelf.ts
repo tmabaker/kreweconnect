@@ -17,7 +17,7 @@ import { BadRequestError, NotFoundError, ServiceUnavailableError } from "./http"
 
 /** The employee routes the relay forwards. KreweWorks checks again on its side. */
 const ALLOWED_PATH =
-  /^(my|calendar|config|performance\/(goals|reviews)(\/[A-Za-z0-9_-]+){0,3}|training\/(courses|sessions|assignments)(\/[A-Za-z0-9_-]+){0,2})$/;
+  /^(my|calendar|config|performance\/(goals|reviews)(\/[A-Za-z0-9_-]+){0,3}|evaluations\/(mine|item\/[A-Za-z0-9_-]+(\/answers)?)|training\/(courses|sessions|assignments)(\/[A-Za-z0-9_-]+){0,2})$/;
 const MAX_BODY = 16 * 1024 * 1024; // proof of completion: up to about 8 MB once base64 encoded, plus room
 
 export interface SelfRequest {

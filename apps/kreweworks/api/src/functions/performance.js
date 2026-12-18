@@ -115,6 +115,22 @@ app.http('export-reviews', { methods: ['GET'], authLevel: 'anonymous', route: 'e
   return csvResponse(rows, ['id', 'person', 'type', 'reviewer', 'location', 'department', 'dueDate', 'status', 'overall', 'selfAssessment', 'sharedAt', 'acknowledgedAt'], `${data.client.slug}-reviews.csv`);
 }, { roles: ['hr'] }) });
 
+// Finished reviews in the layout payroll systems import: one row per review with the employee number, the review
+// date, the next review date, the reason and the rating label. Pay columns stay blank: the portal holds no pay.
+// ?from=YYYY-MM-DD&to=YYYY-MM-DD filter on the review's due date.
+app.http('export-payroll-reviews', { methods: ['GET'], authLevel: 'anonymous', route: 'export/payroll-reviews.csv', handler: gate(async (request) => {
+  const pe = data.performance.payrollExport;
+  const from = request.query.get('from') || '', to = request.query.get('to') || '';
+  const byId = await peopleById();
+  const fmt = (ymd) => (ymd ? `${ymd.slice(5, 7)}/${ymd.slice(8, 10)}/${ymd.slice(0, 4)}` : '');
+  const rows = (await perf.listReviews())
+    .filter(r => ['shared', 'acknowledged', 'closed'].includes(r.status) && r.overall != null && (!S.isDate(from) || r.dueDate >= from) && (!S.isDate(to) || r.dueDate <= to))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    .map(r => ({ 'Employee ID': (byId[r.personId] || {}).employeeNumber || '', 'Current Review Date': fmt(r.dueDate), 'Next Review Date': fmt(S.addMonths(r.dueDate, pe.nextReviewMonths)),
+      Reason: pe.reason, Rating: pe.ratingLabels[r.overall] || '', 'New Hourly Amount/Annual Salary Amount': '', 'Last Pay Change Date': '', Notes: '' }));
+  return csvResponse(rows, ['Employee ID', 'Current Review Date', 'Next Review Date', 'Reason', 'Rating', 'New Hourly Amount/Annual Salary Amount', 'Last Pay Change Date', 'Notes'], `${data.client.slug}-payroll-reviews.csv`);
+}, { roles: ['hr'] }) });
+
 function csvResponse(rows, columns, filename) {
   const q = (v) => { let s = v == null ? '' : String(v); if (/^[=+\-@]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const body = [columns.join(',')].concat(rows.map(r => columns.map(c => q(r[c])).join(','))).join('\r\n');

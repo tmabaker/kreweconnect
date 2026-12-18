@@ -53,14 +53,14 @@ test("my work: no portal, unknown person, and app-only tokens", async () => {
 test("my work: only employee paths are forwarded", async () => {
   setup();
   const f = fakeFetch({ json: {} });
-  for (const p of ["requests", "people/P-1", "access", "applicants", "screening", "service/self/my", "performance/metrics", "training/assign", "../requests", "my/../requests"]) {
+  for (const p of ["requests", "people/P-1", "access", "applicants", "screening", "service/self/my", "performance/metrics", "training/assign", "../requests", "my/../requests", "evaluations/cycles", "evaluations/cycles/EC-1/rollup/P-1", "evaluations/item/EV-1/actions/reopen", "evaluations/forms"]) {
     await assert.rejects(relaySelf(me(), { method: "GET", path: p, search: "" }, f), /Not found/, p);
   }
   assert.equal(f.calls.length, 0);
-  for (const p of ["calendar", "performance/reviews/R-1", "performance/reviews/R-1/actions/acknowledge", "training/assignments/A-1/complete", "training/sessions/S-1/ics"]) {
+  for (const p of ["calendar", "performance/reviews/R-1", "performance/reviews/R-1/actions/acknowledge", "training/assignments/A-1/complete", "training/sessions/S-1/ics", "evaluations/mine", "evaluations/item/EV-1", "evaluations/item/EV-1/answers"]) {
     await relaySelf(me(), { method: "GET", path: p, search: "" }, f);
   }
-  assert.equal(f.calls.length, 5);
+  assert.equal(f.calls.length, 8);
 });
 
 test("my work: errors carry the portal's message; files come back as downloads", async () => {
