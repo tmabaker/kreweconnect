@@ -57,7 +57,7 @@
     var qi = h.indexOf('?'); var query = {}; if (qi >= 0) { new URLSearchParams(h.slice(qi + 1)).forEach(function (v, k) { query[k] = v; }); h = h.slice(0, qi); }
     document.querySelectorAll('.topnav a').forEach(function (a) { a.classList.toggle('active', h === '#/' ? a.dataset.nav === 'home' : h.indexOf('#/' + a.dataset.nav) === 0); });
     document.getElementById('newMenu').hidden = true;
-    for (var i = 0; i < routes.length; i++) { var m = h.match(routes[i][0]); if (m) { $main.innerHTML = '<div class="loading">Loading…</div>'; window.scrollTo(0, 0); Promise.resolve(routes[i][1](m[1], query)).catch(renderError); return; } }
+    for (var i = 0; i < routes.length; i++) { var m = h.match(routes[i][0]); if (m) { $main.innerHTML = '<div class="loading">Loading…</div>'; window.scrollTo(0, 0); Promise.resolve(routes[i][1](m[1], query, m[2])).catch(renderError); return; } }
     $main.innerHTML = '<div class="card"><h1>Page not found</h1><p><a href="#/">Back to home</a></p></div>';
   }
   function renderError(err) { console.error(err); $main.innerHTML = '<div class="alert danger"><strong>Something went wrong.</strong> ' + esc(err.message || err) + '</div><p><a href="#/">Back to home</a></p>'; }

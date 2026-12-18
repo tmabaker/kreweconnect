@@ -44,6 +44,19 @@ export interface MyWork {
   upcomingSessions?: Session[];
   creditsThisYear?: number;
 }
+export interface EvaluationSummary {
+  id: string; personName: string; personTitle: string; formLabel: string; cycleName: string; dueDate: string;
+  status: string; statusLabel: string; overdue: boolean; cycleOpen: boolean;
+}
+export interface EvaluationQuestion {
+  key: string; text: string; help: string; kind: "choice" | "text"; options: string[]; comment: boolean; required: boolean; section: string;
+}
+export type Answers = Record<string, { value: string; comment?: string }>;
+export interface EvaluationDetail {
+  evaluation: EvaluationSummary & { answers: Answers; submittedAt: string; form: { label: string; intro: string; questions: EvaluationQuestion[] } | null };
+  cycle: { name: string; dueDate: string; instructions: string } | null;
+  canAnswer: boolean;
+}
 export interface MyWorkConfig {
   client?: { name: string };
   training: { creditLabel: string; requireVerification: boolean; maxEvidenceBytes: number } | null;
@@ -64,6 +77,11 @@ export const fetchMyWorkConfig = () => send<MyWorkConfig>("config");
 export const fetchReview = (id: string) => send<ReviewDetail>(`performance/reviews/${encodeURIComponent(id)}`);
 export const reviewAction = (id: string, action: "self_assess" | "acknowledge", body: { text?: string; comment?: string }) =>
   post<{ review: Review; actions: string[] }>(`performance/reviews/${encodeURIComponent(id)}/actions/${action}`, body);
+export const fetchMyEvaluations = (state: "open" | "all" = "open") =>
+  send<{ value: EvaluationSummary[] }>(`evaluations/mine?state=${state}`);
+export const fetchEvaluation = (id: string) => send<EvaluationDetail>(`evaluations/item/${encodeURIComponent(id)}`);
+export const saveEvaluation = (id: string, answers: Answers, submit: boolean) =>
+  post<{ evaluation: EvaluationDetail["evaluation"] }>(`evaluations/item/${encodeURIComponent(id)}/answers`, { answers, submit });
 export const checkInGoal = (id: string, value: string, note: string) =>
   post<{ goal: Goal }>(`performance/goals/${encodeURIComponent(id)}`, { checkin: { value, note } }, "PATCH");
 

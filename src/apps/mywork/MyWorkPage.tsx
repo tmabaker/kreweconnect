@@ -20,6 +20,8 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Radio,
+  RadioGroup,
 } from "@fluentui/react-components";
 import { CalendarAdd24Regular, CheckmarkCircle24Regular, Target24Regular, DocumentText24Regular } from "@fluentui/react-icons";
 import {
@@ -28,9 +30,15 @@ import {
   downloadFile,
   fetchMyWork,
   fetchMyWorkConfig,
+  fetchEvaluation,
+  fetchMyEvaluations,
   fetchReview,
+  saveEvaluation,
   reviewAction,
+  type Answers,
   type Assignment,
+  type EvaluationDetail,
+  type EvaluationSummary,
   type Goal,
   type MyWork,
   type MyWorkConfig,
@@ -75,6 +83,8 @@ export function MyWorkPage() {
   const [completing, setCompleting] = useState<Assignment | null>(null);
   const [checkin, setCheckin] = useState<Goal | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
+  const [evaluations, setEvaluations] = useState<EvaluationSummary[]>([]);
+  const [evaluationId, setEvaluationId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -82,6 +92,8 @@ export function MyWorkPage() {
       const w = await fetchMyWork();
       setWork(w);
       if (w.available && !cfg) setCfg(await fetchMyWorkConfig().catch(() => null));
+      // Evaluations this person writes about colleagues. Older portals do not have them; that is fine.
+      if (w.available && w.features?.performance) setEvaluations((await fetchMyEvaluations().catch(() => ({ value: [] }))).value);
     } catch (err) {
       setError(message(err));
     }
@@ -141,6 +153,27 @@ export function MyWorkPage() {
         <MessageBar intent="success">
           <MessageBarBody>{notice}</MessageBarBody>
         </MessageBar>
+      )}
+
+      {evaluations.length > 0 && (
+        <section className={styles.section}>
+          <Title3>Evaluations to complete</Title3>
+          <Text className={styles.muted}>Your answers go to HR only. The people you evaluate do not see them.</Text>
+          {evaluations.map((e) => (
+            <Card key={e.id} className={styles.card}>
+              <div className={styles.row}>
+                <div className={styles.grow}>
+                  <Text weight="semibold" block>{e.personName}</Text>
+                  <Text className={styles.muted}>{[e.personTitle, e.formLabel, e.cycleName, `Due ${fmtDate(e.dueDate)}`].filter(Boolean).join(" · ")}</Text>
+                </div>
+                <Badge appearance="tint" color={e.overdue ? "danger" : e.status === "draft" ? "warning" : "informative"}>
+                  {e.overdue ? "Overdue" : e.statusLabel}
+                </Badge>
+                <Button onClick={() => setEvaluationId(e.id)}>{e.status === "draft" ? "Continue" : "Start"}</Button>
+              </div>
+            </Card>
+          ))}
+        </section>
       )}
 
       {work?.features?.training && (
@@ -304,6 +337,17 @@ export function MyWorkPage() {
           onDone={() => {
             setCheckin(null);
             setNotice("Your check-in was saved.");
+            void load();
+          }}
+        />
+      )}
+      {evaluationId && (
+        <EvaluationDialog
+          id={evaluationId}
+          onClose={() => setEvaluationId(null)}
+          onDone={(text) => {
+            setEvaluationId(null);
+            setNotice(text);
             void load();
           }}
         />
@@ -559,6 +603,107 @@ function ReviewDialog(props: { id: string; onClose: () => void; onDone: (notice:
             {canAck && (
               <Button appearance="primary" disabled={busy} onClick={() => act("acknowledge")}>
                 Acknowledge
+              </Button>
+            )}
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+function EvaluationDialog(props: { id: string; onClose: () => void; onDone: (notice: string) => void }) {
+  const styles = useStyles();
+  const [detail, setDetail] = useState<EvaluationDetail | null>(null);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetchEvaluation(props.id).then(
+      (d) => {
+        setDetail(d);
+        setAnswers(d.evaluation.answers || {});
+      },
+      (err) => setError(message(err)),
+    );
+  }, [props.id]);
+
+  const set = (key: string, part: "value" | "comment", v: string) =>
+    setAnswers((a) => ({ ...a, [key]: { value: a[key]?.value || "", comment: a[key]?.comment || "", [part]: v } }));
+
+  const save = async (submit: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      await saveEvaluation(props.id, answers, submit);
+      props.onDone(submit ? "Your evaluation was sent to HR." : "Your answers were saved. You can finish later.");
+    } catch (err) {
+      setError(message(err));
+      setBusy(false);
+    }
+  };
+
+  const e = detail?.evaluation;
+  const questions = e?.form?.questions || [];
+  const edit = !!detail?.canAnswer;
+  let section = "";
+
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && props.onClose()}>
+      <DialogSurface style={{ maxWidth: "760px" }}>
+        <DialogBody>
+          <DialogTitle>{e ? `${e.formLabel}: ${e.personName}` : "Evaluation"}</DialogTitle>
+          <DialogContent className={styles.form}>
+            {error && (
+              <MessageBar intent="error">
+                <MessageBarBody>{error}</MessageBarBody>
+              </MessageBar>
+            )}
+            {!detail && !error && <Spinner />}
+            {e && (
+              <>
+                <Text className={styles.muted}>{[e.personTitle, e.cycleName, `Due ${fmtDate(e.dueDate)}`].filter(Boolean).join(" · ")}</Text>
+                {detail?.cycle?.instructions && <div className={styles.quote}>{detail.cycle.instructions}</div>}
+                {e.form?.intro && <Text>{e.form.intro}</Text>}
+                {!edit && <Text>{e.status === "submitted" ? "You submitted this evaluation. Ask HR to reopen it if you need to change an answer." : "This evaluation is closed."}</Text>}
+                {questions.map((q) => {
+                  const heading = q.section && q.section !== section ? q.section : "";
+                  if (q.section) section = q.section;
+                  const a = answers[q.key] || { value: "", comment: "" };
+                  return (
+                    <div key={q.key} className={styles.form}>
+                      {heading && <Title3>{heading}</Title3>}
+                      {q.kind === "choice" ? (
+                        <Field label={q.text} hint={q.help || undefined} required={q.required}>
+                          <RadioGroup layout="horizontal" value={a.value} disabled={!edit} onChange={(_, d) => set(q.key, "value", d.value)}>
+                            {q.options.map((o) => (
+                              <Radio key={o} value={o} label={o} />
+                            ))}
+                          </RadioGroup>
+                        </Field>
+                      ) : (
+                        <Field label={q.text} hint={q.help || undefined} required={q.required}>
+                          <Textarea value={a.value} rows={4} maxLength={6000} disabled={!edit} onChange={(_, d) => set(q.key, "value", d.value)} />
+                        </Field>
+                      )}
+                      {q.kind === "choice" && q.comment && (
+                        <Field label="Comments">
+                          <Textarea value={a.comment || ""} rows={2} maxLength={4000} disabled={!edit} onChange={(_, d) => set(q.key, "comment", d.value)} />
+                        </Field>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={props.onClose} disabled={busy}>Close</Button>
+            {edit && <Button disabled={busy} onClick={() => save(false)}>Save draft</Button>}
+            {edit && (
+              <Button appearance="primary" disabled={busy} onClick={() => save(true)}>
+                Submit to HR
               </Button>
             )}
           </DialogActions>

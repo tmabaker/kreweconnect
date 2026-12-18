@@ -20,7 +20,7 @@ const { getStore } = require('../lib/store');
 
 const UPN = /^[^\s@]{1,200}@[^\s@]{1,200}$/;
 // Only the modules employees use. The relay never exposes the hire, change and terminate workflow.
-const ALLOWED = /^(my|calendar|config|performance\/(goals|reviews)(\/.*)?|training\/(courses|sessions|assignments)(\/.*)?)$/;
+const ALLOWED = /^(my|calendar|config|performance\/(goals|reviews)(\/.*)?|evaluations\/(mine|item\/[A-Za-z0-9_-]+(\/answers)?)|training\/(courses|sessions|assignments)(\/.*)?)$/;
 
 async function findPerson(upn) {
   const rows = await getStore().list('people', 'people');

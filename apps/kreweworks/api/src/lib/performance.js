@@ -193,8 +193,8 @@ async function suggestions(caller) {
     for (const t of cfg().reviewTypes) {
       let due = '';
       if (t.afterHireDays) due = S.addDays(p.hireDate, t.afterHireDays);
-      else if (t.anniversary) {
-        const md = p.hireDate.slice(5);
+      else if (t.anniversary || t.fixedDate) {
+        const md = t.fixedDate || p.hireDate.slice(5);
         for (const y of [Number(today.slice(0, 4)) - 1, Number(today.slice(0, 4)), Number(today.slice(0, 4)) + 1]) {
           const d = `${y}-${md === '02-29' ? '02-28' : md}`;
           if (d > p.hireDate && d >= from && d <= to) { due = d; break; }
@@ -203,7 +203,7 @@ async function suggestions(caller) {
       if (!due || due < from || due > to) continue;
       const near = reviews.some(r => r.personId === p.id && r.type === t.key && r.status !== 'cancelled' && Math.abs(Date.parse(r.dueDate) - Date.parse(due)) < 120 * 86400000);
       if (near) continue;
-      out.push({ person: S.personSummary(p), type: t.key, typeLabel: t.label, dueDate: due, reason: t.afterHireDays ? `${t.afterHireDays} days after the ${p.hireDate} hire date` : 'Work anniversary' });
+      out.push({ person: S.personSummary(p), type: t.key, typeLabel: t.label, dueDate: due, reason: t.afterHireDays ? `${t.afterHireDays} days after the ${p.hireDate} hire date` : t.fixedDate ? 'Firm-wide review date' : 'Work anniversary' });
     }
   }
   return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
