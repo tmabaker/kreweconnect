@@ -130,4 +130,4 @@ async function saveAccess(entry, actor) {
 
 async function removeAccess(upn) { await getStore().remove('access', PK, String(upn).toLowerCase()); }
 
-module.exports = { ROLES, seedFromProfile, resolveCaller, rolesForLogin, listAccess, saveAccess, removeAccess, lookup, makeCaller };
+module.exports = { ROLES, seedFromProfile, resolveCaller, rolesForLogin, listAccess, saveAccess, removeAccess, lookup, makeCaller, SELF_STATUSES };

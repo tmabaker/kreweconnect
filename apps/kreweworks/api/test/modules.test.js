@@ -7,6 +7,7 @@ process.env.KREWEWORKS_PROFILE_PATH = path.join(__dirname, '../src/profiles/demo
 process.env.PORTAL_MAIL_ENABLED = 'false';
 process.env.PORTAL_BOOTSTRAP_ADMINS = 'tammy@noitgroup.com';
 process.env.PORTAL_DEV_PRINCIPAL = '';
+process.env.PORTAL_SERVICE_KEY = 'test-service-key-0123456789';
 const { app } = require('@azure/functions');
 const { collect } = require('./harness');
 const { resetStore, MemoryStore } = require('../src/lib/store');
@@ -74,6 +75,63 @@ test('self-service: current employees in the client tenant sign in as employee a
     r = await call('POST', 'roles', { userDetails: 'dana@bayoudemo.example', claims: [{ typ: 'preferred_username', val: 'dana@bayoudemo.example' }, { typ: 'tid', val: CLIENT }] });
     assert.deepEqual(r.body.roles, []);
   } finally { profile.use(null); }
+});
+
+test('KreweConnect self-service relay: an employee reaches only their own records, through employee routes only', async () => {
+  const { dana, eli } = await seed();
+  const KEY = { 'x-kreweworks-service-key': 'test-service-key-0123456789' };
+  const as = (upn, tid) => Object.assign({}, KEY, { 'x-kreweworks-self-upn': upn, 'x-kreweworks-self-tid': tid || CLIENT });
+  const self = (method, p, body, headers) => call(method, `service/self/${p}`, body, null, null, headers);
+
+  // HR sets up a review for Dana and a course for everyone.
+  let r = await call('POST', 'performance/reviews', { personId: dana.id, type: 'annual', dueDate: '2026-12-31', periodStart: '2026-01-01', periodEnd: '2026-12-31' }, 'hr@bayoudemo.example');
+  const reviewId = r.body.review.id;
+  r = await call('POST', 'performance/reviews', { personId: eli.id, type: 'annual', dueDate: '2026-12-31', reviewerUpn: 'max@bayoudemo.example' }, 'hr@bayoudemo.example');
+  const eliReview = r.body.review.id;
+  r = await call('POST', 'training/courses', { title: 'Ethics', credits: 2, requiredFor: { all: true } }, 'hr@bayoudemo.example');
+  r = await call('POST', 'training/assign', { courseId: r.body.course.id, required: true, dueDate: '2027-01-20' }, 'hr@bayoudemo.example');
+
+  // The key is required, and the identity must be a current employee in this client's tenant.
+  assert.equal((await self('GET', 'my', null, { 'x-kreweworks-self-upn': 'dana@bayoudemo.example', 'x-kreweworks-self-tid': CLIENT })).status, 403);
+  assert.equal((await self('GET', 'my', null, Object.assign(as('dana@bayoudemo.example'), { 'x-kreweworks-service-key': 'wrong-key-wrong-key-wrong-k' }))).status, 403);
+  assert.equal((await self('GET', 'my', null, as('dana@bayoudemo.example', MSP))).status, 403, 'another tenant');
+  assert.equal((await self('GET', 'my', null, as('gus@bayoudemo.example'))).status, 404, 'a former employee');
+  assert.equal((await self('GET', 'my', null, as('nobody@bayoudemo.example'))).status, 404);
+
+  r = await self('GET', 'my', null, as('DANA@bayoudemo.example'));
+  assert.equal(r.status, 200); assert.equal(r.body.person.id, dana.id);
+  assert.equal(r.body.reviews.length, 1); assert.equal(r.body.assignments.length, 1);
+  // Her review before it is shared: no ratings, and only the self-review action.
+  r = await self('GET', `performance/reviews/${reviewId}`, null, as('dana@bayoudemo.example'));
+  assert.equal(r.status, 200); assert.equal(r.body.review.hrNotes, undefined); assert.deepEqual(r.body.actions, ['self_assess']);
+  r = await self('POST', `performance/reviews/${reviewId}/actions/self_assess`, { text: 'A good year.' }, as('dana@bayoudemo.example'));
+  assert.equal(r.status, 200);
+  // Someone else's review, and manager actions, are out of reach.
+  assert.equal((await self('GET', `performance/reviews/${eliReview}`, null, as('dana@bayoudemo.example'))).status, 404);
+  assert.equal((await self('POST', `performance/reviews/${reviewId}/actions/share`, {}, as('dana@bayoudemo.example'))).status, 403);
+  // The relay refuses everything that is not an employee route, whatever the path.
+  for (const p of ['requests', 'people', `people/${dana.id}`, 'access', 'dashboard', 'applicants', 'screening', 'performance/metrics', 'performance/suggestions', 'export/people.csv', 'service/self/my', 'training/assign']) {
+    assert.equal((await self('GET', p, null, as('dana@bayoudemo.example'))).status, 404, p);
+  }
+  assert.equal((await self('POST', 'performance/reviews', { personId: dana.id, type: 'annual', dueDate: '2027-01-01' }, as('dana@bayoudemo.example'))).status, 404);
+  assert.equal((await self('POST', 'training/assign', {}, as('dana@bayoudemo.example'))).status, 404);
+
+  // She completes her training with proof; it waits for verification.
+  r = await self('GET', 'training/assignments?scope=mine', null, as('dana@bayoudemo.example'));
+  const aid = r.body.value[0].id;
+  r = await self('POST', `training/assignments/${aid}/complete`, { completedOn: '2026-12-10', evidence: { name: 'certificate.pdf', contentType: 'application/pdf', dataBase64: Buffer.from('%PDF-1.4 cert').toString('base64') } }, as('dana@bayoudemo.example'));
+  assert.equal(r.status, 200); assert.equal(r.body.assignment.status, 'pending_verification');
+  const eliAssignment = (await call('GET', 'training/assignments?personId=' + eli.id, null, 'hr@bayoudemo.example')).body.value[0].id;
+  assert.equal((await self('POST', `training/assignments/${eliAssignment}/complete`, {}, as('dana@bayoudemo.example'))).status, 404, 'not someone else\'s');
+  assert.equal((await self('POST', `training/assignments/${aid}/actions/verify`, {}, as('dana@bayoudemo.example'))).status, 404);
+
+  // The calendar file comes through as a file.
+  r = await self('GET', 'calendar?from=2026-12-01&to=2027-02-28', null, as('dana@bayoudemo.example'));
+  assert.equal(r.status, 200);
+  // With training and performance both off, there is nothing to relay.
+  const demo = require(process.env.KREWEWORKS_PROFILE_PATH);
+  profile.use(Object.assign({}, demo, { features: { confidentialHires: true } }));
+  try { assert.equal((await self('GET', 'my', null, as('dana@bayoudemo.example'))).status, 404); } finally { profile.use(null); }
 });
 
 test('modules are off unless the profile turns them on', async () => {

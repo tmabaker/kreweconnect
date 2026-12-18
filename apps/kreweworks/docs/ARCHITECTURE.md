@@ -80,6 +80,26 @@ Four modules ship in the engine and stay off until a profile turns them on.
   gets it, sees only their own training, goals, reviews and calendar, and is refused (403) on every
   route that does not opt in with `{ employee: true }`.
 
+### Employees see their records in KreweConnect ("My Work")
+
+Only admins and hiring managers sign in to KreweWorks. Employees sign in to KreweConnect with their
+own Microsoft account and open **My Work**, which shows their training, goals and reviews from their
+company's portal. The path is:
+
+1. KreweConnect verifies the Entra token and calls `GET|POST|PATCH /api/me/work/{path}` on its own
+   API (`api/src/functions/myWork.ts`, `api/src/lib/kreweworksSelf.ts`). It forwards only to the portal
+   mapped to the caller's **own** tenant in `KREWEWORKS_PORTALS`, and sends only the token's UPN and
+   tenant id. A path allowlist limits what can be asked for.
+2. The portal's `service/self/{path}` route (`functions/self-service.js`) requires the shared service
+   key (`PORTAL_SERVICE_KEY`, equal to KreweConnect's `KREWEWORKS_SERVICE_KEY`), refuses a tenant id
+   that is not the portal's own, and matches the UPN to a current person's work email or UPN. No
+   match answers 404.
+3. It builds the same `employee` caller self-service uses and dispatches, in process, to a route
+   registered with `{ employee: true }` (`lib/registry.js`). The caller travels on a `Symbol` key of
+   the request object, so it cannot be supplied over HTTP. Every other route answers 404 or 403.
+
+This works whether or not `features.selfService` is on; it needs only performance or training.
+
 Calendar entries are generated as `.ics` files, so no Graph calendar permission is needed.
 
 ## Data compatibility with the pilot deployment
