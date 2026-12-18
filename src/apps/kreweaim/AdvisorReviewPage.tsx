@@ -58,7 +58,7 @@ function answerLabel(id: string, value: string | string[]): string {
 
 function csv(rows: AdvisorSummary[], tenants: Record<string, string>): string {
   const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const head = ["started", "company", "person", "answered", "finished", "start_here", "questions", "replies_helped", "replies_not_helpful", "overall_helped", "sent_to_noit"];
+  const head = ["started", "company", "person", "answered", "finished", "start_here", "questions", "replies_helped", "replies_not_helpful", "overall_helped", "sent_to_noit", "prospect_name", "prospect_company", "prospect_email"];
   const lines = rows.map((r) =>
     [
       r.startedAt,
@@ -72,6 +72,9 @@ function csv(rows: AdvisorSummary[], tenants: Record<string, string>): string {
       r.unhelpfulReplies,
       r.rating === null ? "" : r.rating,
       r.sentToNoit,
+      r.lead?.name,
+      r.lead?.company,
+      r.lead?.email,
     ]
       .map(cell)
       .join(",")
@@ -87,6 +90,7 @@ export function AdvisorReviewPage() {
   const [company, setCompany] = useState("all");
   const [onlyQuestions, setOnlyQuestions] = useState(false);
   const [onlyFinished, setOnlyFinished] = useState(false);
+  const [onlyLeads, setOnlyLeads] = useState(false);
   const [open, setOpen] = useState<{ key: string; session: AdvisorSessionFull | null; tenantName: string | null } | null>(null);
 
   const load = () => {
@@ -105,9 +109,9 @@ export function AdvisorReviewPage() {
   const rows = useMemo(
     () =>
       (data?.sessions ?? []).filter(
-        (s) => (company === "all" || s.tenantId === company) && (!onlyQuestions || s.questions > 0) && (!onlyFinished || s.completed)
+        (s) => (company === "all" || s.tenantId === company) && (!onlyQuestions || s.questions > 0) && (!onlyFinished || s.completed) && (!onlyLeads || !!s.lead)
       ),
-    [data, company, onlyQuestions, onlyFinished]
+    [data, company, onlyQuestions, onlyFinished, onlyLeads]
   );
 
   const stats = useMemo(() => {
@@ -119,6 +123,7 @@ export function AdvisorReviewPage() {
       finished: rows.filter((r) => r.completed).length,
       questions: rows.reduce((n, r) => n + r.questions, 0),
       sent: rows.filter((r) => r.sentToNoit).length,
+      leads: rows.filter((r) => r.lead).length,
       helped: rated.filter((r) => r.rating).length,
       rated: rated.length,
       repliesHelped: rows.reduce((n, r) => n + r.helpedReplies, 0),
@@ -156,7 +161,7 @@ export function AdvisorReviewPage() {
       <div>
         <Title2>Advisor activity</Title2>
         <Text size={300} className={styles.muted}>
-          Every "Find the right AI" session across every company: answers, the path shown, typed questions with the
+          Every "Find the right AI" session across every company and the public page: answers, the path shown, typed questions with the
           advisor's replies, ratings and each step taken. NOIT staff only. The most recent 300 sessions are shown.
         </Text>
       </div>
@@ -186,6 +191,7 @@ export function AdvisorReviewPage() {
             </Dropdown>
             <Checkbox label="Asked questions" checked={onlyQuestions} onChange={(_, d) => setOnlyQuestions(!!d.checked)} />
             <Checkbox label="Finished" checked={onlyFinished} onChange={(_, d) => setOnlyFinished(!!d.checked)} />
+            <Checkbox label="Prospects who left details" checked={onlyLeads} onChange={(_, d) => setOnlyLeads(!!d.checked)} />
             <Button icon={<ArrowSync24Regular />} onClick={load}>
               Refresh
             </Button>
@@ -200,6 +206,7 @@ export function AdvisorReviewPage() {
               ["Finished", stats.finished],
               ["Questions typed", stats.questions],
               ["Sent to NOIT", stats.sent],
+              ["Prospects", stats.leads],
               ["Said it helped", stats.rated ? `${stats.helped} of ${stats.rated}` : "No ratings"],
               ["Reply ratings", `${stats.repliesHelped} up, ${stats.repliesNot} down`],
             ].map(([label, value]) => (
@@ -250,7 +257,7 @@ export function AdvisorReviewPage() {
                       >
                         <TableCell>{when(r.startedAt)}</TableCell>
                         <TableCell>{companyName(r.tenantId)}</TableCell>
-                        <TableCell>{r.upn}</TableCell>
+                        <TableCell>{r.lead ? `${r.lead.name}, ${r.lead.company}` : r.upn || "Visitor"}</TableCell>
                         <TableCell>
                           {r.completed ? (
                             <Badge appearance="tint" color="success">
@@ -287,7 +294,7 @@ export function AdvisorReviewPage() {
                 <div className={styles.section}>
                   <div className={styles.row} style={{ justifyContent: "space-between" }}>
                     <Title3>
-                      {open.session.upn} · {open.tenantName ?? open.session.tenantId}
+                      {open.session.lead?.name || open.session.upn || "Visitor"} · {open.tenantName ?? open.session.tenantId}
                     </Title3>
                     <Button appearance="subtle" icon={<Dismiss24Regular />} aria-label="Close" onClick={() => setOpen(null)} />
                   </div>
@@ -296,6 +303,32 @@ export function AdvisorReviewPage() {
                     {open.session.completedAt ? `, finished ${when(open.session.completedAt)}` : ", not finished"}
                     {open.session.sentToNoitAt ? `, sent to NOIT ${when(open.session.sentToNoitAt)}` : ""}.
                   </Text>
+
+                  {open.session.lead && (
+                    <>
+                      <Text weight="semibold">Prospect</Text>
+                      <div className={styles.grid}>
+                        {(
+                          [
+                            ["Name", open.session.lead.name],
+                            ["Company", open.session.lead.company],
+                            ["Email", open.session.lead.email],
+                            ["Phone", open.session.lead.phone],
+                            ["Company size", open.session.lead.size],
+                            ["Note", open.session.lead.message],
+                            ["Sent", when(open.session.lead.at)],
+                          ] as Array<[string, string | null]>
+                        )
+                          .filter(([, v]) => v)
+                          .map(([label, v]) => (
+                            <div key={label} style={{ display: "contents" }}>
+                              <Text className={styles.muted}>{label}</Text>
+                              {label === "Email" ? <a href={`mailto:${v}`}>{v}</a> : <Text style={{ whiteSpace: "pre-wrap" }}>{v}</Text>}
+                            </div>
+                          ))}
+                      </div>
+                    </>
+                  )}
 
                   <Text weight="semibold">Answers</Text>
                   {Object.keys(open.session.answers).length ? (

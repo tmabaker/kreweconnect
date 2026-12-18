@@ -30,6 +30,14 @@ export class ConflictError extends Error {
   }
 }
 
+/** A public route's limit was reached (requests per visitor or per day). */
+export class TooManyRequestsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TooManyRequestsError";
+  }
+}
+
 export class ServiceUnavailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -117,6 +125,9 @@ function mapError(err: unknown, context: InvocationContext): HttpResponseInit {
   if (err instanceof ConflictError) {
     return { status: 409, jsonBody: { code: "conflict", message: err.message } };
   }
+  if (err instanceof TooManyRequestsError) {
+    return { status: 429, jsonBody: { code: "too_many_requests", message: err.message } };
+  }
   if (err instanceof ServiceUnavailableError) {
     return {
       status: 503,
@@ -143,6 +154,24 @@ function mapError(err: unknown, context: InvocationContext): HttpResponseInit {
   return {
     status: 500,
     jsonBody: { code: "internal_error", message: "An unexpected error occurred." },
+  };
+}
+
+export type PublicHandler = (request: HttpRequest, context: InvocationContext) => Promise<HttpResponseInit>;
+
+/**
+ * A route anyone can call without signing in (the public KreweAIM Advisor).
+ * No CORS: only pages served from this site can call it from a browser. The
+ * handler does its own limits and ownership checks.
+ */
+export function withPublic(handler: PublicHandler) {
+  return async (request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> => {
+    if (request.method === "OPTIONS") return { status: 204 };
+    try {
+      return await handler(request, context);
+    } catch (err) {
+      return mapError(err, context);
+    }
   };
 }
 

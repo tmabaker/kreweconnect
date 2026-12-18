@@ -54,8 +54,9 @@ import {
   type KnownFit,
 } from "./advisor/advisorModel";
 import { AdvisorChat } from "./advisor/AdvisorChat";
+import { LeadForm } from "./advisor/LeadForm";
 import { useAdvisorActivity } from "./advisor/useAdvisorActivity";
-import type { AdvisorResultIn } from "../../services/advisorService";
+import { memberAdvisorClient, publicAdvisorClient, type AdvisorResultIn } from "../../services/advisorService";
 
 const STORAGE_KEY = "kc.aimAdvisor";
 
@@ -255,10 +256,13 @@ function KnownCard({ fit, prefilled }: { fit: KnownFit; prefilled?: number }) {
 /**
  * KreweAIM Advisor: a short questionnaire that leads a person or a company to
  * the AI platforms that fit them, with the reasons shown, and a place to type
- * questions. Open to everyone signed in. Every session is saved so NOIT can
- * review and improve the service (Tammy, 2026-12-18); the page says so.
+ * questions. Open to everyone signed in, and with audience="public" to anyone
+ * at all on NOIT's public page, as an introduction to NOIT Group. Every
+ * session is saved so NOIT can review and improve the service (Tammy,
+ * 2026-12-18); the page says so.
  */
-export function AiAdvisorPage() {
+export function AiAdvisorPage({ audience = "member" }: { audience?: "member" | "public" }) {
+  const isPublic = audience === "public";
   const styles = useStyles();
   const navigate = useNavigate();
   const [answers, setAnswers] = useState<Answers>(loadAnswers);
@@ -269,8 +273,8 @@ export function AiAdvisorPage() {
   const [error, setError] = useState<string | null>(null);
   const [helpedNote, setHelpedNote] = useState("");
   const [helpedChoice, setHelpedChoice] = useState<boolean | null>(null);
-  const isMsp = !isDemoMode && detectUserTenantContext().isMspAdmin;
-  const activity = useAdvisorActivity(answers);
+  const isMsp = !isPublic && !isDemoMode && detectUserTenantContext().isMspAdmin;
+  const activity = useAdvisorActivity(answers, isPublic ? publicAdvisorClient : memberAdvisorClient);
   const known = activity.session?.known ?? null;
   const [prefilled, setPrefilled] = useState(0);
 
@@ -304,11 +308,11 @@ export function AiAdvisorPage() {
         <Fleur size={26} />
       </span>
       <div>
-        <Title2>Find the right AI</Title2>
+        <Title2>{isPublic ? "Find the right AI for your business" : "Find the right AI"}</Title2>
         <Text size={300} className={styles.muted}>
-          A KreweAIM Advisor. Ten quick questions about your work, then a path to the AI that fits it, with the reasons
-          shown. You can type your own questions at any point. NOIT Group saves your answers and questions to improve
-          this advisor.
+          {isPublic ? "From NOIT Group. " : "A KreweAIM Advisor. "}Ten quick questions about your work, then a path to the
+          AI that fits it, with the reasons shown. You can type your own questions at any point. NOIT Group saves your
+          answers and questions to improve this advisor.
         </Text>
       </div>
     </div>
@@ -462,6 +466,12 @@ export function AiAdvisorPage() {
         </div>
       </Card>
 
+      {isPublic && (
+        <Card>
+          <LeadForm activity={activity} />
+        </Card>
+      )}
+
       {result.roleIdeas.length > 0 && (
         <Card>
           <div className={styles.section}>
@@ -472,6 +482,12 @@ export function AiAdvisorPage() {
                 <li key={r}>{r}</li>
               ))}
             </ul>
+            {isPublic ? (
+              <Text size={200} className={styles.muted}>
+                Once your company chooses, NOIT Group's KreweAIM coaches each person on the tools they have, for the
+                work they do.
+              </Text>
+            ) : (
             <Text size={200} className={styles.muted}>
               Once your company chooses,{" "}
               <Link
@@ -486,6 +502,7 @@ export function AiAdvisorPage() {
               coaches each person on the
               tools they have, for the work they do.
             </Text>
+            )}
           </div>
         </Card>
       )}
@@ -600,7 +617,7 @@ export function AiAdvisorPage() {
         <Button icon={copied ? <Checkmark24Regular /> : <Copy24Regular />} onClick={copy}>
           {copied ? "Copied" : "Copy summary"}
         </Button>
-        {!isDemoMode && !isMsp && (
+        {!isDemoMode && !isMsp && !isPublic && (
           <Button appearance="primary" icon={<Send24Regular />} disabled={sending || !!sent} onClick={send}>
             Talk it through with NOIT
           </Button>

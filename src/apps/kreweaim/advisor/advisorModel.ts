@@ -591,9 +591,11 @@ function planAdvice(a: Answers): PlanAdvice {
  */
 function setupAdvice(a: Answers, path: PathStep[]): SetupAdvice {
   const shown = new Set(path.flatMap((p) => p.options));
+  const accounts = a.microsoft === "m365" ? "your Microsoft accounts" : a.microsoft === "google" ? "your Google Workspace accounts" : "your company accounts";
+  const suite = a.microsoft === "google" ? "Google Workspace" : "Microsoft 365";
   const points: string[] = [
-    "Let NOIT Group create your business AI accounts. A workspace set up on your own easily misses the settings that protect you: sign in with your Microsoft accounts and multifactor sign in, data retention and training controls, who is an administrator, and which connectors and agents are allowed.",
-    "Do not connect AI to Microsoft 365, email, shared drives or business systems on your own. A connection gives the AI everything that account can reach, which is usually far more than anyone intended. NOIT Group connects it with its own account and only the access it needs.",
+    `Let NOIT Group create your business AI accounts. A workspace set up on your own easily misses the settings that protect you: sign in with ${accounts} and multifactor sign in, data retention and training controls, who is an administrator, and which connectors and agents are allowed.`,
+    `Do not connect AI to ${suite}, email, shared drives or business systems on your own. A connection gives the AI everything that account can reach, which is usually far more than anyone intended. NOIT Group connects it with its own account and only the access it needs.`,
     "Never paste a password, API key, access code or customer record into any AI chat, this one included. If you already did, change that password or key today.",
   ];
   if (shown.has("m365_copilot") || (a.microsoft === "m365" && shown.has("copilot_chat"))) {

@@ -1,29 +1,37 @@
 /**
- * KreweAIM Advisor routes ("Find the right AI"). Open to everyone signed in;
- * every session is saved so NOIT can review and improve the service.
+ * KreweAIM Advisor routes ("Find the right AI"). Every session is saved so
+ * NOIT can review and improve the service.
  *
+ * Signed in (anyone with a KreweConnect sign in):
  *   POST /api/kreweaim/advisor/sessions                      start a session { answers? }
  *   GET  /api/kreweaim/advisor/sessions/{sessionId}          the caller's own session
  *   POST /api/kreweaim/advisor/sessions/{sessionId}/events   record steps { events, answers?, result? }
  *   POST /api/kreweaim/advisor/sessions/{sessionId}/ask      a typed question { message }
  *   POST /api/kreweaim/advisor/sessions/{sessionId}/rate     { turn, rating } or { helped, note? }
  *
- *   GET  /api/kreweaim/advisor/review                        NOIT: recent sessions, every company
- *   GET  /api/kreweaim/advisor/review/{sessionTenant}/{sessionId}   NOIT: one session in full
+ * Public (no sign in; people who are not NOIT clients yet):
+ *   POST /api/public/advisor/sessions                        start { answers?, website } -> { ...session, key }
+ *   GET|POST /api/public/advisor/sessions/{sessionId}[/events|/ask|/rate]   as above, with header X-Advisor-Key
+ *   POST /api/public/advisor/sessions/{sessionId}/contact    { name, company, email, phone?, size?, message?, consent, website }
  *
- * A person reads and writes only sessions they started (tid + oid from their
- * token). The review routes refuse anyone outside NOIT.
+ * NOIT staff only:
+ *   GET  /api/kreweaim/advisor/review                        recent sessions, every company and the public page
+ *   GET  /api/kreweaim/advisor/review/{sessionTenant}/{sessionId}   one session in full
+ *
+ * A signed in person reads and writes only sessions they started (tid + oid
+ * from their token); a public visitor only the session whose key they hold.
+ * Public routes have per visitor and daily limits (lib/publicAdvisor.ts).
  *
  * For people at NOIT and its client companies, starting a session also reads
  * what NOIT already knows about them from Graph (lib/advisorProfile.ts): job
- * title, licenses, their Intune devices and notable software. People at any
- * other company get the generic advisor and Graph is never called.
+ * title, licenses, their Intune devices and notable software. Nobody else gets
+ * a Graph lookup.
  */
 
-import { app } from "@azure/functions";
+import { app, type HttpRequest, type HttpResponseInit } from "@azure/functions";
 import { AuthError, type CallerContext } from "../lib/authMiddleware";
 import { config } from "../lib/config";
-import { BadRequestError, readJsonBody, withAuth } from "../lib/http";
+import { BadRequestError, NotFoundError, readJsonBody, withAuth, withPublic } from "../lib/http";
 import {
   advisorReply,
   cleanAnswers,
@@ -33,7 +41,8 @@ import {
   createSession,
   listSessions,
   MAX_ADVISOR_MESSAGE,
-  MAX_ADVISOR_TURNS,
+  maxTurns,
+  PUBLIC_TENANT,
   publicSession,
   readOwnSession,
   readSession,
@@ -42,8 +51,8 @@ import {
   updateOwnSession,
   type SessionOwner,
 } from "../lib/kreweaimAdvisor";
-import { NotFoundError } from "../lib/http";
 import { readKnownProfile, type KnownProfile } from "../lib/advisorProfile";
+import { cleanLead, isBot, newVisitorKey, ownerFromRequest, publicOwner, requirePublicAdvisor, spend } from "../lib/publicAdvisor";
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -68,19 +77,113 @@ function sessionId(params: Record<string, string>): string {
   return id;
 }
 
+// ─── What every session route does, signed in or public ─────────
+
+async function start(o: SessionOwner, body: Record<string, unknown>, known: KnownProfile | null) {
+  let session = await createSession(o, known);
+  const answers = cleanAnswers(body.answers);
+  if (Object.keys(answers).length) {
+    session = await updateOwnSession(o, session.id, (s) => {
+      s.answers = answers;
+    });
+  }
+  return session;
+}
+
+async function logEvents(o: SessionOwner, id: string, body: Record<string, unknown>): Promise<HttpResponseInit> {
+  const events = cleanEvents(body.events);
+  const answers = body.answers === undefined ? null : cleanAnswers(body.answers);
+  const result = body.result === undefined ? undefined : cleanResult(body.result);
+  const session = await updateOwnSession(o, id, (s) => {
+    const now = new Date().toISOString();
+    for (const e of events) {
+      s.events.push({ at: now, ...e });
+      if (e.type === "completed" && !s.completedAt) s.completedAt = now;
+      if (e.type === "sent_to_noit") s.sentToNoitAt = now;
+      if (e.type === "restart") {
+        s.completedAt = null;
+        s.result = null;
+      }
+    }
+    if (answers) s.answers = answers;
+    if (result !== undefined) s.result = result;
+  });
+  return { status: 200, headers: noStore, jsonBody: publicSession(session) };
+}
+
+/** Check a question before anything is spent on it: empty, too long, or over the session's limit. */
+async function checkQuestion(o: SessionOwner, id: string, body: Record<string, unknown>) {
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!message) throw new BadRequestError("Type a question first.");
+  if (message.length > MAX_ADVISOR_MESSAGE) throw new BadRequestError(`Keep questions under ${MAX_ADVISOR_MESSAGE} characters.`);
+  const { session } = await readOwnSession(o, id);
+  if (session.thread.filter((t) => t.from === "you").length >= maxTurns(session)) {
+    throw new BadRequestError(
+      session.tenantId === PUBLIC_TENANT
+        ? "This session has reached its question limit. Leave your details below and NOIT Group will pick up the conversation."
+        : "This session has reached its question limit. Start over for a fresh one, or send your summary to NOIT Group."
+    );
+  }
+  return { message, session };
+}
+
+async function ask(o: SessionOwner, id: string, message: string, session: Awaited<ReturnType<typeof readOwnSession>>["session"]): Promise<HttpResponseInit> {
+  // Passwords, keys and codes never reach the model or the saved log.
+  const screened = screenMessage(message);
+  if (screened.kinds.length) {
+    const saved = await updateOwnSession(o, id, (s) => {
+      const now = new Date().toISOString();
+      s.thread.push({ from: "you", text: screened.text, at: now });
+      s.thread.push({ from: "advisor", text: secretWarning(screened.kinds), at: now, model: "secret-guard" });
+      s.events.push({ at: now, type: "secret_blocked", detail: screened.kinds.join(", ") });
+    });
+    return { status: 200, headers: noStore, jsonBody: { ...publicSession(saved), blocked: screened.kinds } };
+  }
+  let reply: { text: string; model: string };
+  try {
+    reply = await advisorReply(session, message);
+  } catch (err) {
+    // The question still counts as activity, so record it before the error goes back.
+    await updateOwnSession(o, id, (s) => {
+      s.events.push({ at: new Date().toISOString(), type: "asked", detail: `Not answered (${(err as Error).message}): ${message}`.slice(0, 1500) });
+    }).catch(() => undefined);
+    throw err;
+  }
+  const saved = await updateOwnSession(o, id, (s) => {
+    const now = new Date().toISOString();
+    s.thread.push({ from: "you", text: message, at: now });
+    s.thread.push({ from: "advisor", text: reply.text, at: now, model: reply.model });
+    s.events.push({ at: now, type: "asked" });
+  });
+  return { status: 200, headers: noStore, jsonBody: publicSession(saved) };
+}
+
+async function rate(o: SessionOwner, id: string, body: Record<string, unknown>): Promise<HttpResponseInit> {
+  const session = await updateOwnSession(o, id, (s) => {
+    const now = new Date().toISOString();
+    if (typeof body.turn === "number") {
+      const turn = s.thread[body.turn];
+      if (!turn || turn.from !== "advisor") throw new BadRequestError("That reply was not found.");
+      if (body.rating !== "helped" && body.rating !== "not_helpful") throw new BadRequestError("rating must be helped or not_helpful.");
+      turn.rating = body.rating;
+      s.events.push({ at: now, type: "rated", detail: `reply ${body.turn}: ${body.rating}` });
+      return;
+    }
+    if (typeof body.helped !== "boolean") throw new BadRequestError("Say whether the advisor helped.");
+    s.rating = { helped: body.helped, note: cleanNote(body.note), at: now };
+    s.events.push({ at: now, type: "rated", detail: `overall: ${body.helped ? "helped" : "did not help"}` });
+  });
+  return { status: 200, headers: noStore, jsonBody: publicSession(session) };
+}
+
+// ─── Signed in ──────────────────────────────────────────────────
+
 app.http("kreweaimAdvisorStart", {
   methods: ["POST", "OPTIONS"],
   authLevel: "anonymous",
   route: "kreweaim/advisor/sessions",
   handler: withAuth(async (request, caller) => {
-    const body = await readJsonBody(request);
-    let session = await createSession(owner(caller), await knownProfile(caller));
-    const answers = cleanAnswers(body.answers);
-    if (Object.keys(answers).length) {
-      session = await updateOwnSession(owner(caller), session.id, (s) => {
-        s.answers = answers;
-      });
-    }
+    const session = await start(owner(caller), await readJsonBody(request), await knownProfile(caller));
     return { status: 201, headers: noStore, jsonBody: publicSession(session) };
   }),
 });
@@ -99,27 +202,7 @@ app.http("kreweaimAdvisorEvents", {
   methods: ["POST", "OPTIONS"],
   authLevel: "anonymous",
   route: "kreweaim/advisor/sessions/{sessionId}/events",
-  handler: withAuth(async (request, caller) => {
-    const body = await readJsonBody(request);
-    const events = cleanEvents(body.events);
-    const answers = body.answers === undefined ? null : cleanAnswers(body.answers);
-    const result = body.result === undefined ? undefined : cleanResult(body.result);
-    const session = await updateOwnSession(owner(caller), sessionId(request.params), (s) => {
-      const now = new Date().toISOString();
-      for (const e of events) {
-        s.events.push({ at: now, ...e });
-        if (e.type === "completed" && !s.completedAt) s.completedAt = now;
-        if (e.type === "sent_to_noit") s.sentToNoitAt = now;
-        if (e.type === "restart") {
-          s.completedAt = null;
-          s.result = null;
-        }
-      }
-      if (answers) s.answers = answers;
-      if (result !== undefined) s.result = result;
-    });
-    return { status: 200, headers: noStore, jsonBody: publicSession(session) };
-  }),
+  handler: withAuth(async (request, caller) => logEvents(owner(caller), sessionId(request.params), await readJsonBody(request))),
 });
 
 app.http("kreweaimAdvisorAsk", {
@@ -127,43 +210,10 @@ app.http("kreweaimAdvisorAsk", {
   authLevel: "anonymous",
   route: "kreweaim/advisor/sessions/{sessionId}/ask",
   handler: withAuth(async (request, caller) => {
-    const body = await readJsonBody(request);
-    const message = typeof body.message === "string" ? body.message.trim() : "";
-    if (!message) throw new BadRequestError("Type a question first.");
-    if (message.length > MAX_ADVISOR_MESSAGE) throw new BadRequestError(`Keep questions under ${MAX_ADVISOR_MESSAGE} characters.`);
+    const o = owner(caller);
     const id = sessionId(request.params);
-    const { session } = await readOwnSession(owner(caller), id);
-    if (session.thread.filter((t) => t.from === "you").length >= MAX_ADVISOR_TURNS) {
-      throw new BadRequestError("This session has reached its question limit. Start over for a fresh one, or send your summary to NOIT Group.");
-    }
-    // Passwords, keys and codes never reach the model or the saved log.
-    const screened = screenMessage(message);
-    if (screened.kinds.length) {
-      const saved = await updateOwnSession(owner(caller), id, (s) => {
-        const now = new Date().toISOString();
-        s.thread.push({ from: "you", text: screened.text, at: now });
-        s.thread.push({ from: "advisor", text: secretWarning(screened.kinds), at: now, model: "secret-guard" });
-        s.events.push({ at: now, type: "secret_blocked", detail: screened.kinds.join(", ") });
-      });
-      return { status: 200, headers: noStore, jsonBody: { ...publicSession(saved), blocked: screened.kinds } };
-    }
-    let reply: { text: string; model: string };
-    try {
-      reply = await advisorReply(session, message);
-    } catch (err) {
-      // The question still counts as activity, so record it before the error goes back.
-      await updateOwnSession(owner(caller), id, (s) => {
-        s.events.push({ at: new Date().toISOString(), type: "asked", detail: `Not answered (${(err as Error).message}): ${message}`.slice(0, 1500) });
-      }).catch(() => undefined);
-      throw err;
-    }
-    const saved = await updateOwnSession(owner(caller), id, (s) => {
-      const now = new Date().toISOString();
-      s.thread.push({ from: "you", text: message, at: now });
-      s.thread.push({ from: "advisor", text: reply.text, at: now, model: reply.model });
-      s.events.push({ at: now, type: "asked" });
-    });
-    return { status: 200, headers: noStore, jsonBody: publicSession(saved) };
+    const { message, session } = await checkQuestion(o, id, await readJsonBody(request));
+    return ask(o, id, message, session);
   }),
 });
 
@@ -171,23 +221,93 @@ app.http("kreweaimAdvisorRate", {
   methods: ["POST", "OPTIONS"],
   authLevel: "anonymous",
   route: "kreweaim/advisor/sessions/{sessionId}/rate",
-  handler: withAuth(async (request, caller) => {
+  handler: withAuth(async (request, caller) => rate(owner(caller), sessionId(request.params), await readJsonBody(request))),
+});
+
+// ─── Public: no sign in ─────────────────────────────────────────
+
+const P = "public/advisor/sessions";
+
+app.http("kreweaimPublicAdvisorStart", {
+  methods: ["POST", "OPTIONS"],
+  authLevel: "anonymous",
+  route: P,
+  handler: withPublic(async (request) => {
+    requirePublicAdvisor();
     const body = await readJsonBody(request);
-    const session = await updateOwnSession(owner(caller), sessionId(request.params), (s) => {
-      const now = new Date().toISOString();
-      if (typeof body.turn === "number") {
-        const turn = s.thread[body.turn];
-        if (!turn || turn.from !== "advisor") throw new BadRequestError("That reply was not found.");
-        if (body.rating !== "helped" && body.rating !== "not_helpful") throw new BadRequestError("rating must be helped or not_helpful.");
-        turn.rating = body.rating;
-        s.events.push({ at: now, type: "rated", detail: `reply ${body.turn}: ${body.rating}` });
-        return;
-      }
-      if (typeof body.helped !== "boolean") throw new BadRequestError("Say whether the advisor helped.");
-      s.rating = { helped: body.helped, note: cleanNote(body.note), at: now };
-      s.events.push({ at: now, type: "rated", detail: `overall: ${body.helped ? "helped" : "did not help"}` });
-    });
+    if (isBot(body)) return { status: 204, headers: noStore };
+    await spend("start", request);
+    const key = newVisitorKey();
+    const session = await start(publicOwner(key), body, null);
+    return { status: 201, headers: noStore, jsonBody: { ...publicSession(session), key } };
+  }),
+});
+
+app.http("kreweaimPublicAdvisorSession", {
+  methods: ["GET", "OPTIONS"],
+  authLevel: "anonymous",
+  route: `${P}/{sessionId}`,
+  handler: withPublic(async (request) => {
+    requirePublicAdvisor();
+    const { session } = await readOwnSession(ownerFromRequest(request), sessionId(request.params));
     return { status: 200, headers: noStore, jsonBody: publicSession(session) };
+  }),
+});
+
+app.http("kreweaimPublicAdvisorEvents", {
+  methods: ["POST", "OPTIONS"],
+  authLevel: "anonymous",
+  route: `${P}/{sessionId}/events`,
+  handler: withPublic(async (request) => {
+    requirePublicAdvisor();
+    return logEvents(ownerFromRequest(request), sessionId(request.params), await readJsonBody(request));
+  }),
+});
+
+app.http("kreweaimPublicAdvisorAsk", {
+  methods: ["POST", "OPTIONS"],
+  authLevel: "anonymous",
+  route: `${P}/{sessionId}/ask`,
+  handler: withPublic(async (request) => {
+    requirePublicAdvisor();
+    const o = ownerFromRequest(request);
+    const id = sessionId(request.params);
+    const { message, session } = await checkQuestion(o, id, await readJsonBody(request));
+    await spend("ask", request);
+    return ask(o, id, message, session);
+  }),
+});
+
+app.http("kreweaimPublicAdvisorRate", {
+  methods: ["POST", "OPTIONS"],
+  authLevel: "anonymous",
+  route: `${P}/{sessionId}/rate`,
+  handler: withPublic(async (request) => {
+    requirePublicAdvisor();
+    return rate(ownerFromRequest(request), sessionId(request.params), await readJsonBody(request));
+  }),
+});
+
+app.http("kreweaimPublicAdvisorContact", {
+  methods: ["POST", "OPTIONS"],
+  authLevel: "anonymous",
+  route: `${P}/{sessionId}/contact`,
+  handler: withPublic(async (request: HttpRequest) => {
+    requirePublicAdvisor();
+    const o = ownerFromRequest(request);
+    const id = sessionId(request.params);
+    const body = await readJsonBody(request);
+    const { session } = await readOwnSession(o, id);
+    // A bot filled the hidden field: answer as if saved, keep nothing.
+    if (isBot(body)) return { status: 200, headers: noStore, jsonBody: { ...publicSession(session), leadSaved: true } };
+    const lead = cleanLead(body);
+    await spend("lead", request);
+    const saved = await updateOwnSession(o, id, (s) => {
+      s.lead = lead;
+      s.sentToNoitAt = lead.at;
+      s.events.push({ at: lead.at, type: "lead_saved", detail: lead.company });
+    });
+    return { status: 200, headers: noStore, jsonBody: publicSession(saved) };
   }),
 });
 
@@ -198,7 +318,7 @@ function requireNoit(caller: CallerContext): void {
 }
 
 function tenantNames(): Record<string, string> {
-  const names: Record<string, string> = { [config.mspTenantId.toLowerCase()]: "NOIT Group" };
+  const names: Record<string, string> = { [config.mspTenantId.toLowerCase()]: "NOIT Group", [PUBLIC_TENANT]: "Public advisor" };
   for (const t of config.clientTenants) names[t.id.toLowerCase()] = t.name;
   return names;
 }

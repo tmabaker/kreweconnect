@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isDemoMode } from "../../../shared/auth/demoMode";
 import {
-  askAdvisor,
-  getAdvisorSession,
-  logAdvisorEvents,
-  rateAdvisor,
-  rateAdvisorReply,
-  startAdvisorSession,
+  memberAdvisorClient,
+  type AdvisorClient,
   type AdvisorEventIn,
   type AdvisorResultIn,
   type AdvisorSessionView,
 } from "../../../services/advisorService";
 import type { Answers } from "./advisorModel";
 
-const SESSION_KEY = "kc.aimAdvisor.session";
 const FLUSH_MS = 1200;
 
 /**
@@ -22,7 +17,9 @@ const FLUSH_MS = 1200;
  * log is best effort: if saving fails the advisor keeps working, and typed
  * questions (which need the server) show their own error.
  */
-export function useAdvisorActivity(answers: Answers) {
+export function useAdvisorActivity(answers: Answers, client: AdvisorClient = memberAdvisorClient) {
+  const api = useRef(client).current;
+  const SESSION_KEY = api.storageKey;
   const [session, setSession] = useState<AdvisorSessionView | null>(null);
   const [ready, setReady] = useState(false);
   const queue = useRef<AdvisorEventIn[]>([]);
@@ -46,8 +43,8 @@ export function useAdvisorActivity(answers: Answers) {
         stored = null;
       }
       let view: AdvisorSessionView | null = null;
-      if (stored) view = await getAdvisorSession(stored).catch(() => null);
-      if (!view) view = await startAdvisorSession(answersRef.current as Record<string, unknown>).catch(() => null);
+      if (stored) view = await api.get(stored).catch(() => null);
+      if (!view) view = await api.start(answersRef.current as Record<string, unknown>).catch(() => null);
       if (cancelled) return;
       if (view) {
         idRef.current = view.id;
@@ -77,7 +74,7 @@ export function useAdvisorActivity(answers: Answers) {
     const result = pendingResult.current;
     pendingResult.current = undefined;
     try {
-      setSession(await logAdvisorEvents(id, events, answersRef.current as Record<string, unknown>, result));
+      setSession(await api.events(id, events, answersRef.current as Record<string, unknown>, result));
     } catch {
       // Best effort: the advisor still works when the log cannot be saved.
     }
@@ -113,20 +110,23 @@ export function useAdvisorActivity(answers: Answers) {
       const id = idRef.current;
       if (!id) throw new Error("Questions are not available right now. Try reloading the page.");
       await flush(); // the advisor should see the latest answers
-      setSession(await askAdvisor(id, message));
+      setSession(await api.ask(id, message));
     },
     [flush]
   );
 
   const rateReply = useCallback(async (turn: number, rating: "helped" | "not_helpful") => {
-    if (idRef.current) setSession(await rateAdvisorReply(idRef.current, turn, rating));
+    if (idRef.current) setSession(await api.rateReply(idRef.current, turn, rating));
   }, []);
 
   const rate = useCallback(async (helped: boolean, note: string) => {
-    if (idRef.current) setSession(await rateAdvisor(idRef.current, helped, note));
+    if (idRef.current) setSession(await api.rate(idRef.current, helped, note));
   }, []);
 
-  return { session, ready, canAsk: !!session, log, ask, rateReply, rate };
+  /** Replace the session with a newer copy the page got another way (the public contact form). */
+  const replace = useCallback((view: AdvisorSessionView) => setSession(view), []);
+
+  return { session, ready, canAsk: !!session, log, ask, rateReply, rate, replace };
 }
 
 export type AdvisorActivity = ReturnType<typeof useAdvisorActivity>;

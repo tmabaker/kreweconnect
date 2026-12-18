@@ -1,5 +1,5 @@
 import { CompactArea } from "./shared/components/CompactArea";
-import { lazy } from "react";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import {
   FluentProvider,
@@ -81,6 +81,9 @@ const AdvisorReviewPage = lazy(() =>
 const AiAdvisorPage = lazy(() =>
   import("./apps/kreweaim/AiAdvisorPage").then((m) => ({ default: m.AiAdvisorPage }))
 );
+const PublicAdvisorPage = lazy(() =>
+  import("./apps/kreweaim/PublicAdvisorPage").then((m) => ({ default: m.PublicAdvisorPage }))
+);
 const KreweBenchmarkPage = lazy(() =>
   import("./apps/krewebenchmark/KreweBenchmarkPage").then((m) => ({ default: m.KreweBenchmarkPage }))
 );
@@ -107,7 +110,23 @@ function GovernanceHome() {
   );
 }
 
+/** The one page anyone can open without signing in: the public "Find the right AI" advisor. */
+const PUBLIC_ADVISOR_PATH = /^\/app\/ai-advisor\/?$/;
+
 function App() {
+  if (PUBLIC_ADVISOR_PATH.test(window.location.pathname)) {
+    return (
+      <FluentProvider theme={theme} style={{ minHeight: "100vh" }}>
+        <ErrorBoundary>
+          <BrowserRouter basename="/app">
+            <Suspense fallback={null}>
+              <PublicAdvisorPage />
+            </Suspense>
+          </BrowserRouter>
+        </ErrorBoundary>
+      </FluentProvider>
+    );
+  }
   return (
     <FluentProvider theme={theme} style={{ height: "100vh" }}>
       <ErrorBoundary>

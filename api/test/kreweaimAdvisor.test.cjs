@@ -114,13 +114,13 @@ test.after(async () => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-async function call(route, { method = "POST", caller = pat, params = {}, body } = {}) {
+async function call(route, { method = "POST", caller = pat, params = {}, body, headers = {} } = {}) {
   currentCaller = caller;
   const request = {
     method,
     params,
     query: new URLSearchParams(),
-    headers: new Headers(),
+    headers: new Headers(headers),
     json: async () => {
       if (body === undefined) throw new Error("no body");
       return body;
@@ -315,4 +315,111 @@ test("profile parsing: licenses, devices and software", () => {
     aiApps: ["Claude", "Microsoft Copilot"],
     businessApps: ["Adobe Acrobat", "Microsoft Teams"],
   });
+});
+
+// ─── Public advisor ──────────────────────────────────────────────
+
+const PS = "public/advisor/sessions";
+const visitor = (key, ip = "203.0.113.7") => ({ "x-advisor-key": key, "x-forwarded-for": `${ip}, 10.0.0.1` });
+
+test("anyone can use the public advisor without signing in, and Graph is never read", async () => {
+  const reads = profileReads.length;
+  const started = await call(PS, { caller: null, headers: visitor(""), body: { answers: { scope: "company", microsoft: "google" }, website: "" } });
+  assert.equal(started.status, 201);
+  assert.match(started.body.key, /^[0-9a-f]{48}$/);
+  assert.equal(started.body.known, null);
+  assert.equal(started.body.turnsLeft, advisor.MAX_PUBLIC_TURNS);
+  assert.equal(profileReads.length, reads);
+  const { id, key } = started.body;
+
+  const stored = await advisor.readSession("public", id);
+  assert.equal(stored.session.tenantId, "public");
+  assert.doesNotMatch(JSON.stringify(stored.session), new RegExp(key), "only a hash of the key is kept");
+
+  const r = await call(`${PS}/{sessionId}/ask`, { caller: null, params: one(id), headers: visitor(key), body: { message: "We are a 12 person dental office. Where do we start?" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.thread.length, 2);
+  assert.match(asked.at(-1).system, /not a NOIT Group client yet/);
+  assert.equal(r.body.turnsLeft, advisor.MAX_PUBLIC_TURNS - 1);
+
+  const ev = await call(`${PS}/{sessionId}/events`, { caller: null, params: one(id), headers: visitor(key), body: { events: [{ type: "completed" }] } });
+  assert.equal(ev.status, 200);
+  const rated = await call(`${PS}/{sessionId}/rate`, { caller: null, params: one(id), headers: visitor(key), body: { helped: true } });
+  assert.equal(rated.body.rating.helped, true);
+});
+
+test("a public session opens only with its own key", async () => {
+  const a = (await call(PS, { caller: null, headers: visitor(""), body: {} })).body;
+  const b = (await call(PS, { caller: null, headers: visitor(""), body: {} })).body;
+  assert.equal((await call(`${PS}/{sessionId}`, { method: "GET", caller: null, params: one(a.id), headers: visitor(b.key) })).status, 404);
+  assert.equal((await call(`${PS}/{sessionId}`, { method: "GET", caller: null, params: one(a.id), headers: visitor("") })).status, 404);
+  assert.equal((await call(`${PS}/{sessionId}`, { method: "GET", caller: null, params: one(a.id), headers: visitor(a.key) })).status, 200);
+  // A signed in session id is not reachable through the public routes either.
+  assert.equal((await call(`${PS}/{sessionId}`, { method: "GET", caller: null, params: one(patSession), headers: visitor(a.key) })).status, 404);
+});
+
+test("a prospect's contact details are checked, saved, and shown to NOIT as a lead", async () => {
+  const { id, key } = (await call(PS, { caller: null, headers: visitor(""), body: {} })).body;
+  const c = (body) => call(`${PS}/{sessionId}/contact`, { caller: null, params: one(id), headers: visitor(key), body });
+  const good = { name: "Dana Doe", company: "Bayou Dental", email: "Dana@BayouDental.example", phone: "(985) 555-0142", size: "11 to 50", message: "Call me. Our pwd: Crawfish#2026", consent: true, website: "" };
+  assert.equal((await c({ ...good, consent: false })).status, 400);
+  assert.equal((await c({ ...good, email: "not an email" })).status, 400);
+  assert.equal((await c({ ...good, company: " " })).status, 400);
+  const saved = await c(good);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.leadSaved, true);
+  const stored = (await advisor.readSession("public", id)).session;
+  assert.equal(stored.lead.email, "dana@bayoudental.example");
+  assert.equal(stored.lead.message, "Call me. Our pwd: [removed]");
+  assert.equal(stored.events.at(-1).type, "lead_saved");
+
+  const review = await call("kreweaim/advisor/review", { method: "GET", caller: staff });
+  const row = review.body.sessions.find((x) => x.id === id);
+  assert.equal(row.tenantId, "public");
+  assert.deepEqual(row.lead, { name: "Dana Doe", company: "Bayou Dental", email: "dana@bayoudental.example" });
+  assert.equal(review.body.tenants.public, "Public advisor");
+  const one_ = await call("kreweaim/advisor/review/{sessionTenant}/{sessionId}", { method: "GET", caller: staff, params: { sessionTenant: "public", sessionId: id } });
+  assert.equal(one_.body.session.lead.company, "Bayou Dental");
+});
+
+test("bots that fill the hidden field get nothing saved", async () => {
+  const before = (await call("kreweaim/advisor/review", { method: "GET", caller: staff })).body.sessions.length;
+  const r = await call(PS, { caller: null, headers: visitor(""), body: { website: "http://spam.example" } });
+  assert.equal(r.status, 204);
+  const after = (await call("kreweaim/advisor/review", { method: "GET", caller: staff })).body.sessions.length;
+  assert.equal(after, before);
+});
+
+test("each visitor and the whole site have daily limits", async () => {
+  const pub = require("../dist/src/lib/publicAdvisor.js");
+  const ip = "198.51.100.9";
+  for (let i = 0; i < pub.PUBLIC_LIMITS.start; i++) assert.equal((await call(PS, { caller: null, headers: visitor("", ip), body: {} })).status, 201);
+  const over = await call(PS, { caller: null, headers: visitor("", ip), body: {} });
+  assert.equal(over.status, 429);
+  assert.equal((await call(PS, { caller: null, headers: visitor("", "198.51.100.10"), body: {} })).status, 201, "another visitor is not affected");
+
+  process.env.KREWEAIM_PUBLIC_DAILY_QUESTIONS = "1"; // one already used today by the first public test
+  const { id, key } = (await call(PS, { caller: null, headers: visitor("", "198.51.100.11"), body: {} })).body;
+  const capped = await call(`${PS}/{sessionId}/ask`, { caller: null, params: one(id), headers: visitor(key, "198.51.100.11"), body: { message: "Copilot or ChatGPT?" } });
+  assert.equal(capped.status, 429);
+  assert.match(capped.body.message, /all the questions it can today/);
+  delete process.env.KREWEAIM_PUBLIC_DAILY_QUESTIONS;
+
+  process.env.KREWEAIM_PUBLIC_ADVISOR = "off";
+  assert.equal((await call(PS, { caller: null, headers: visitor("", "198.51.100.12"), body: {} })).status, 503);
+  delete process.env.KREWEAIM_PUBLIC_ADVISOR;
+});
+
+test("a public session has a smaller question limit", async () => {
+  const ip = "198.51.100.20";
+  const { id, key } = (await call(PS, { caller: null, headers: visitor("", ip), body: {} })).body;
+  const s = await advisor.readSession("public", id);
+  // Fill the thread directly rather than spend the site's daily questions.
+  const pubOwner = require("../dist/src/lib/publicAdvisor.js").publicOwner(key);
+  await advisor.updateOwnSession(pubOwner, id, (x) => {
+    for (let i = 0; i < advisor.MAX_PUBLIC_TURNS; i++) x.thread.push({ from: "you", text: "q", at: s.session.startedAt }, { from: "advisor", text: "a", at: s.session.startedAt });
+  });
+  const r = await call(`${PS}/{sessionId}/ask`, { caller: null, params: one(id), headers: visitor(key, ip), body: { message: "one more?" } });
+  assert.equal(r.status, 400);
+  assert.match(r.body.message, /Leave your details below/);
 });

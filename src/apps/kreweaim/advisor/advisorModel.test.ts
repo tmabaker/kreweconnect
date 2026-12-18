@@ -128,12 +128,15 @@ describe("KreweAIM Advisor", () => {
     for (const a of [base, {}, { ...base, support: "inhouse" as const }, { ...base, microsoft: "none" as const }]) {
       const setup = recommend(a).setup.points.join(" ");
       expect(setup).toMatch(/Let NOIT Group create your business AI accounts/);
-      expect(setup).toMatch(/Do not connect AI to Microsoft 365/);
+      expect(setup).toMatch(/Do not connect AI to (Microsoft 365|Google Workspace), email, shared drives/);
       expect(setup).toMatch(/Never paste a password, API key/);
     }
     expect(recommend({ ...base, support: "self" }).setup.points.join(" ")).toMatch(/nobody in particular/);
     expect(recommend(base).setup.points.join(" ")).toMatch(/files shared too widely/);
     expect(recommend({ ...base, microsoft: "google" }).setup.points.join(" ")).toMatch(/Dots in ChatGPT and Duet in Claude/);
+    expect(recommend({ ...base, microsoft: "google" }).setup.points.join(" ")).toMatch(/sign in with your Google Workspace accounts/);
+    expect(recommend({ ...base, microsoft: "google" }).setup.points.join(" ")).not.toMatch(/Microsoft/);
+    expect(recommend({ ...base, microsoft: "none" }).setup.points[0]).toMatch(/sign in with your company accounts/);
   });
 
   describe("what NOIT already knows", () => {

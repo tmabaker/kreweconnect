@@ -26,6 +26,8 @@ const SESSION_RE = /^\d{8}T\d{6}Z-[0-9a-f]{12}$/;
 
 /** Typed questions per session, so the advisor stays an advisor and not open chat. */
 export const MAX_ADVISOR_TURNS = 20;
+/** Typed questions per public session: enough to decide, not an open chat line on NOIT's bill. */
+export const MAX_PUBLIC_TURNS = 8;
 export const MAX_ADVISOR_MESSAGE = 1000;
 const MAX_EVENTS = 1000;
 const MAX_NOTE = 1000;
@@ -50,7 +52,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 
 export interface AdvisorEvent {
   at: string;
-  type: EventType | "asked" | "rated" | "secret_blocked";
+  type: EventType | "asked" | "rated" | "secret_blocked" | "lead_saved";
   detail?: string;
 }
 
@@ -86,6 +88,18 @@ export interface AdvisorSession {
   events: AdvisorEvent[];
   /** What NOIT already knows about this person at a client company; null for anyone else or when nothing could be read. */
   known?: KnownProfile | null;
+  /** Public advisor only: the contact details a prospect chose to leave for NOIT. */
+  lead?: AdvisorLead | null;
+}
+
+export interface AdvisorLead {
+  name: string;
+  company: string;
+  email: string;
+  phone: string | null;
+  size: string | null;
+  message: string | null;
+  at: string;
 }
 
 export interface SessionOwner {
@@ -101,8 +115,11 @@ export function newSessionId(now = new Date()): string {
   return `${stamp}-${randomBytes(6).toString("hex")}`;
 }
 
+/** Sessions from the public advisor (people who are not NOIT clients) are kept under this name instead of a tenant id. */
+export const PUBLIC_TENANT = "public";
+
 export function sessionPath(tenantId: string, sessionId: string): string {
-  if (!GUID_RE.test(tenantId) || !SESSION_RE.test(sessionId)) throw new NotFoundError("Unknown session.");
+  if (!(GUID_RE.test(tenantId) || tenantId === PUBLIC_TENANT) || !SESSION_RE.test(sessionId)) throw new NotFoundError("Unknown session.");
   return `advisor/${tenantId.toLowerCase()}/${sessionId}.json`;
 }
 
@@ -253,9 +270,12 @@ export function publicSession(s: AdvisorSession) {
     rating: s.rating,
     sentToNoitAt: s.sentToNoitAt,
     known: s.known ?? null,
-    turnsLeft: Math.max(0, MAX_ADVISOR_TURNS - s.thread.filter((t) => t.from === "you").length),
+    leadSaved: !!s.lead,
+    turnsLeft: Math.max(0, maxTurns(s) - s.thread.filter((t) => t.from === "you").length),
   };
 }
+
+export const maxTurns = (s: AdvisorSession) => (s.tenantId === PUBLIC_TENANT ? MAX_PUBLIC_TURNS : MAX_ADVISOR_TURNS);
 
 // ─── Typed questions ─────────────────────────────────────────────
 
@@ -336,6 +356,13 @@ function threadText(thread: AdvisorTurn[]): string {
     .join("\n");
 }
 
+/** Added for people on the public advisor, who are not NOIT clients yet. */
+export const PUBLIC_GUIDANCE = [
+  "",
+  "This person found the advisor on NOIT Group's public page and is not a NOIT Group client yet. NOIT knows nothing about their systems, so ask about anything that changes the answer.",
+  "Be every bit as honest and even handed as with a client, and never pressure them. Where it genuinely fits, mention that NOIT Group sets AI up safely for businesses like theirs and that they can leave their details on this page for a free conversation.",
+].join("\n");
+
 export async function advisorReply(s: AdvisorSession, message: string): Promise<{ text: string; model: string }> {
   const soFar = threadText(s.thread);
   const user = [
@@ -345,7 +372,8 @@ export async function advisorReply(s: AdvisorSession, message: string): Promise<
   ]
     .filter(Boolean)
     .join("\n\n");
-  const { text, model } = await callClaudeWithModel(ADVISOR_GUIDANCE, user, {
+  const system = s.tenantId === PUBLIC_TENANT ? ADVISOR_GUIDANCE + PUBLIC_GUIDANCE : ADVISOR_GUIDANCE;
+  const { text, model } = await callClaudeWithModel(system, user, {
     type: "object",
     properties: { reply: { type: "string" } },
     required: ["reply"],
@@ -371,6 +399,8 @@ export interface SessionSummary {
   unhelpfulReplies: number;
   rating: boolean | null;
   sentToNoit: boolean;
+  /** Public advisor: the prospect's company and email, when they left them. */
+  lead: { name: string; company: string; email: string } | null;
 }
 
 export function summarize(s: AdvisorSession): SessionSummary {
@@ -389,6 +419,7 @@ export function summarize(s: AdvisorSession): SessionSummary {
     unhelpfulReplies: s.thread.filter((t) => t.rating === "not_helpful").length,
     rating: s.rating ? s.rating.helped : null,
     sentToNoit: !!s.sentToNoitAt,
+    lead: s.lead ? { name: s.lead.name, company: s.lead.company, email: s.lead.email } : null,
   };
 }
 
@@ -399,7 +430,7 @@ export async function listSessions(limit = REVIEW_LIMIT): Promise<SessionSummary
   for await (const blob of c.listBlobsFlat({ prefix: "advisor/" })) names.push(blob.name);
   const recent = names
     .map((name) => {
-      const m = /^advisor\/([0-9a-f-]{36})\/(.+)\.json$/.exec(name);
+      const m = /^advisor\/([0-9a-f-]{36}|public)\/(.+)\.json$/.exec(name);
       return m && SESSION_RE.test(m[2]) ? { tenantId: m[1], id: m[2] } : null;
     })
     .filter((x): x is { tenantId: string; id: string } => !!x)
