@@ -53,6 +53,22 @@ coach.callClaudeWithModel = async (system, user) => {
   return { text: JSON.stringify({ reply: "Start with Copilot Chat — it is already yours." }), model: "test-model" };
 };
 
+// Stub what NOIT knows from Graph: a Windows 10 laptop with little memory and ChatGPT installed.
+const profile = require("../dist/src/lib/advisorProfile.js");
+const profileReads = [];
+profile.readKnownProfile = async (tenantId, userId) => {
+  profileReads.push({ tenantId, userId });
+  return {
+    readAt: new Date().toISOString(),
+    jobTitle: "Service Advisor",
+    department: "Service",
+    ...profile.readLicenses(["SPB"]),
+    devices: [profile.readDevice({ operatingSystem: "Windows", osVersion: "10.0.19045.5000", manufacturer: "Dell", model: "Latitude 5490", physicalMemoryInBytes: 4 * 1024 ** 3 })],
+    ...profile.readApps(["OpenAI.ChatGPT-Desktop", "QuickBooks Desktop Pro 2024"]),
+    gaps: [],
+  };
+};
+
 require("../dist/src/functions/kreweaimAdvisor.js");
 const advisor = require("../dist/src/lib/kreweaimAdvisor.js");
 
@@ -157,6 +173,10 @@ test("typed questions are answered from NOIT guidance and the person's answers, 
   assert.match(system, /Never recommend or excuse a personal subscription/);
   assert.match(system, /NVIDIA NemoClaw/);
   assert.match(user, /Email and files live in: m365/);
+  assert.match(user, /Job title: Service Advisor, Service/);
+  assert.match(user, /Their computer: Windows 10, Dell Latitude 5490, 4 GB memory/);
+  assert.match(user, /AI apps already installed: ChatGPT/);
+  assert.match(system, /Never suggest anything their computer will not run easily/);
   assert.doesNotMatch(user, /pat@acme\.test/, "the model never sees who is asking");
 
   const full = await advisor.readSession(ACME, patSession);
@@ -259,4 +279,40 @@ test("the advisor is told NOIT sets up accounts and connections, and the warning
   const warning = advisor.secretWarning(["password", "token"]);
   assert.doesNotMatch(warning, /\s[-\u2013\u2014]\s|\u2014|\u2013/);
   for (const sentence of warning.split(/(?<=[.!?])\s+/)) assert.doesNotMatch(sentence, /^(\*\*)?(And|But|Or|So|Yet|Nor|For)\b/);
+});
+
+test("people at NOIT's clients get what NOIT knows; anyone else gets the generic advisor", async () => {
+  const before = profileReads.length;
+  const started = await call(S, { caller: sam, body: {} });
+  assert.equal(profileReads.length, before + 1);
+  assert.deepEqual(profileReads.at(-1), { tenantId: ACME, userId: sam.userObjectId });
+  assert.equal(started.body.known.jobTitle, "Service Advisor");
+  assert.deepEqual(started.body.known.licenses, ["Microsoft 365 Business Premium"]);
+  assert.equal(started.body.known.devices[0].release, "Windows 10");
+  assert.deepEqual(started.body.known.businessApps, ["QuickBooks"]);
+
+  const outsider = { tenantId: "44444444-4444-4444-8444-444444444444", isMspAdmin: false, canManageUsers: false, userObjectId: "dddddddd-0000-4000-8000-000000000004", userPrincipalName: "lee@elsewhere.test" };
+  const generic = await call(S, { caller: outsider, body: {} });
+  assert.equal(generic.status, 201);
+  assert.equal(generic.body.known, null);
+  assert.equal(profileReads.length, before + 1, "Graph is never read for a company NOIT does not manage");
+});
+
+test("profile parsing: licenses, devices and software", () => {
+  assert.deepEqual(profile.readLicenses(["O365_BUSINESS_ESSENTIALS", "Microsoft_365_Copilot", "FLOW_FREE"]), {
+    licenses: ["Microsoft 365 Business Basic", "Microsoft 365 Copilot"],
+    microsoft365: true,
+    desktopOffice: false,
+    copilotLicense: true,
+  });
+  const win11 = profile.readDevice({ operatingSystem: "Windows", osVersion: "10.0.26100.2", physicalMemoryInBytes: 16 * 1024 ** 3, totalStorageSpaceInBytes: 512 * 1024 ** 3, freeStorageSpaceInBytes: 8 * 1024 ** 3, processorArchitecture: "arm64" });
+  assert.deepEqual([win11.kind, win11.release, win11.memoryGb, win11.storageGb, win11.freeGb, win11.arch], ["computer", "Windows 11", 16, 512, 8, "ARM64"]);
+  assert.equal(profile.readDevice({ operatingSystem: "iOS", osVersion: "18.2", model: "iPhone 15" }).kind, "phone");
+  assert.equal(profile.readDevice({ operatingSystem: "iOS", osVersion: "18.2", model: "iPad Air" }).kind, "tablet");
+  assert.equal(profile.readDevice({ operatingSystem: "macOS", osVersion: "15.1" }).release, "macOS 15");
+  assert.equal(profile.readDevice({ operatingSystem: "Windows" }).memoryGb, null, "unknown memory stays unknown, not 0");
+  assert.deepEqual(profile.readApps(["Claude", "Microsoft.Copilot", "Adobe Acrobat (64-bit)", "MSTeams", "Notepad++"]), {
+    aiApps: ["Claude", "Microsoft Copilot"],
+    businessApps: ["Adobe Acrobat", "Microsoft Teams"],
+  });
 });

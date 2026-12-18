@@ -42,6 +42,7 @@ import {
   OPTIONS,
   QUESTIONS,
   missingQuestions,
+  prefillFromProfile,
   recommend,
   summaryText,
   type Answers,
@@ -50,6 +51,7 @@ import {
   type Question,
   type Scored,
   type Recommendation,
+  type KnownFit,
 } from "./advisor/advisorModel";
 import { AdvisorChat } from "./advisor/AdvisorChat";
 import { useAdvisorActivity } from "./advisor/useAdvisorActivity";
@@ -221,6 +223,35 @@ function resultFor(r: Recommendation): AdvisorResultIn {
 
 const answerText = (v: Answers[keyof Answers]) => (Array.isArray(v) ? v.join(",") : (v ?? ""));
 
+/** What NOIT already knows about a person at a client company, and what it changes. */
+function KnownCard({ fit, prefilled }: { fit: KnownFit; prefilled?: number }) {
+  const styles = useStyles();
+  if (!fit.facts.length && !fit.notes.length) return null;
+  return (
+    <Card>
+      <div className={styles.section}>
+        <Title3>What NOIT already knows</Title3>
+        <Text className={styles.muted}>
+          From the systems NOIT Group manages for your company. Only you and NOIT Group see this.
+          {prefilled ? ` We filled in ${prefilled === 1 ? "one answer" : `${prefilled} answers`} from it; change anything that is wrong.` : ""}
+        </Text>
+        {fit.facts.length > 0 && (
+          <ul className={styles.list}>
+            {fit.facts.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        )}
+        {fit.notes.map((n) => (
+          <Text key={n} className={styles.caution}>
+            {n}
+          </Text>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 /**
  * KreweAIM Advisor: a short questionnaire that leads a person or a company to
  * the AI platforms that fit them, with the reasons shown, and a place to type
@@ -240,6 +271,19 @@ export function AiAdvisorPage() {
   const [helpedChoice, setHelpedChoice] = useState<boolean | null>(null);
   const isMsp = !isDemoMode && detectUserTenantContext().isMspAdmin;
   const activity = useAdvisorActivity(answers);
+  const known = activity.session?.known ?? null;
+  const [prefilled, setPrefilled] = useState(0);
+
+  // For people at NOIT's clients, fill in what NOIT already knows. Their own answers always win.
+  useEffect(() => {
+    const fill = prefillFromProfile(known);
+    setAnswers((a) => {
+      const add = (Object.keys(fill) as Array<keyof Answers>).filter((k) => a[k] === undefined);
+      if (!add.length) return a;
+      setPrefilled(add.length);
+      return { ...a, ...Object.fromEntries(add.map((k) => [k, fill[k]])) };
+    });
+  }, [known]);
 
   useEffect(() => {
     try {
@@ -249,7 +293,7 @@ export function AiAdvisorPage() {
     }
   }, [answers]);
 
-  const result = useMemo(() => recommend(answers), [answers]);
+  const result = useMemo(() => recommend(answers, known), [answers, known]);
   const showResults = step >= QUESTIONS.length;
   const q = QUESTIONS[Math.min(step, QUESTIONS.length - 1)];
   const answered = !missingQuestions(answers).includes(q.id);
@@ -281,6 +325,11 @@ export function AiAdvisorPage() {
               Question {step + 1} of {QUESTIONS.length}
             </Text>
             <QuestionCard q={q} answers={answers} onChange={setAnswers} />
+            {known && (q.id === "microsoft" || q.id === "role") && prefillFromProfile(known)[q.id] !== undefined && (
+              <Text size={200} className={styles.muted}>
+                Filled in from what NOIT Group knows about your account. Change it if it is wrong.
+              </Text>
+            )}
             <div className={styles.row}>
               <Button
                 icon={<ArrowLeft24Regular />}
@@ -311,6 +360,7 @@ export function AiAdvisorPage() {
             </div>
           </div>
         </Card>
+        {step === 0 && result.known && <KnownCard fit={{ facts: result.known.facts, notes: [] }} prefilled={prefilled} />}
         <Accordion collapsible>
           <AccordionItem value="ask">
             <AccordionHeader>Have a question? Ask it here</AccordionHeader>
@@ -366,6 +416,8 @@ export function AiAdvisorPage() {
           </Text>
         </div>
       </Card>
+
+      {result.known && <KnownCard fit={result.known} />}
 
       {result.path.map((p, i) => (
         <Card key={p.label}>
@@ -536,7 +588,7 @@ export function AiAdvisorPage() {
           icon={<ArrowSync24Regular />}
           onClick={() => {
             activity.log([{ type: "restart" }], { result: null, now: true });
-            setAnswers({});
+            setAnswers(prefillFromProfile(known));
             setSent(null);
             setHelpedChoice(null);
             setHelpedNote("");

@@ -19,6 +19,7 @@ import { BadRequestError, ConflictError, NotFoundError } from "./http";
 import { callClaudeWithModel, tidy } from "./kreweaimCoach";
 import { container, read } from "./kreweaimLearner";
 import { describeSecrets, redactSecrets, type SecretKind } from "./secretGuard";
+import { describeProfile, type KnownProfile } from "./advisorProfile";
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_RE = /^\d{8}T\d{6}Z-[0-9a-f]{12}$/;
@@ -83,6 +84,8 @@ export interface AdvisorSession {
   rating: { helped: boolean; note: string | null; at: string } | null;
   thread: AdvisorTurn[];
   events: AdvisorEvent[];
+  /** What NOIT already knows about this person at a client company; null for anyone else or when nothing could be read. */
+  known?: KnownProfile | null;
 }
 
 export interface SessionOwner {
@@ -112,7 +115,7 @@ async function write(session: AdvisorSession, etag: string | null): Promise<void
   });
 }
 
-export async function createSession(owner: SessionOwner): Promise<AdvisorSession> {
+export async function createSession(owner: SessionOwner, known: KnownProfile | null = null): Promise<AdvisorSession> {
   const now = new Date().toISOString();
   const session: AdvisorSession = {
     schema: 1,
@@ -129,6 +132,7 @@ export async function createSession(owner: SessionOwner): Promise<AdvisorSession
     rating: null,
     thread: [],
     events: [{ at: now, type: "opened" }],
+    known,
   };
   await write(session, null);
   return session;
@@ -248,6 +252,7 @@ export function publicSession(s: AdvisorSession) {
     thread: s.thread.map(({ from, text, at, rating }) => ({ from, text, at, ...(rating ? { rating } : {}) })),
     rating: s.rating,
     sentToNoitAt: s.sentToNoitAt,
+    known: s.known ?? null,
     turnsLeft: Math.max(0, MAX_ADVISOR_TURNS - s.thread.filter((t) => t.from === "you").length),
   };
 }
@@ -282,6 +287,13 @@ export const ADVISOR_GUIDANCE = [
   "- If they already set one up on their own, do not scold. Suggest NOIT Group review it, and that they hold off on connecting it to company systems until then.",
   "- When it helps, mention that once their company chooses, KreweAIM coaches each person on their own tools, and that NOIT Group can walk them through a decision.",
   "",
+  "When NOIT's records about their computer are included:",
+  "- Never suggest anything their computer will not run easily. With less than 8 GB of memory, or a phone or tablet only, point them to the browser or the mobile apps.",
+  "- Windows 10 stopped getting regular security updates in October 2025. If they are on it, say the computer should be upgraded or replaced, and that the AI tools work in the browser in the meantime.",
+  "- Private models run on servers NOIT Group sets up for the company, never on a person's laptop.",
+  "- If ChatGPT, Claude or another AI app is already installed, remind them to use it only signed in with a company business account.",
+  "- If they already hold a Microsoft 365 Copilot license, say so: it is already paid for, and the place to start.",
+  "",
   "How you write: warm, plain and confident, like a trusted local advisor. Under 180 words. Short paragraphs or '- ' bullets, **bold** sparingly. End with one concrete next step.",
   "Write without dashes as punctuation, and never start a sentence with And, But, Or, So, Yet, Nor or For.",
 ].join("\n");
@@ -307,6 +319,10 @@ export function describeSession(s: AdvisorSession): string {
     if (value) lines.push(`${ANSWER_LABELS[k] ?? k}: ${value}`);
   }
   if (!lines.length) lines.push("They have not answered the questionnaire yet.");
+  if (s.known) {
+    const known = describeProfile(s.known);
+    if (known) lines.push(`From the systems NOIT Group manages for their company:\n${known}`);
+  }
   if (s.result?.path.length) {
     lines.push(`The page showed them this path: ${s.result.path.map((p) => `${p.label}: ${p.options.join(" or ")}`).join("; ")}.`);
   }

@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   missingQuestions,
   OPTIONS,
+  prefillFromProfile,
   QUESTIONS,
   recommend,
   ROLE_IDEAS,
+  roleFromTitle,
   summaryText,
   type Answers,
   type OptionKey,
 } from "./advisorModel";
+import type { KnownProfile } from "../../../services/advisorService";
 
 const base: Answers = {
   scope: "company",
@@ -131,6 +134,65 @@ describe("KreweAIM Advisor", () => {
     expect(recommend({ ...base, support: "self" }).setup.points.join(" ")).toMatch(/nobody in particular/);
     expect(recommend(base).setup.points.join(" ")).toMatch(/files shared too widely/);
     expect(recommend({ ...base, microsoft: "google" }).setup.points.join(" ")).toMatch(/Dots in ChatGPT and Duet in Claude/);
+  });
+
+  describe("what NOIT already knows", () => {
+    const device = (over: Partial<KnownProfile["devices"][number]> = {}): KnownProfile["devices"][number] => ({
+      kind: "computer", os: "Windows", release: "Windows 11", manufacturer: "Dell", model: "Latitude 5440",
+      memoryGb: 16, storageGb: 512, freeGb: 200, arch: "x64", lastSeen: null, ...over,
+    });
+    const profile = (over: Partial<KnownProfile> = {}): KnownProfile => ({
+      readAt: "2026-12-18T00:00:00Z", jobTitle: "Service Advisor", department: "Service",
+      licenses: ["Microsoft 365 Business Premium"], microsoft365: true, desktopOffice: true, copilotLicense: false,
+      devices: [device()], aiApps: [], businessApps: [], gaps: [], ...over,
+    });
+
+    it("fills in Microsoft 365 and the role from the job title", () => {
+      expect(prefillFromProfile(profile())).toEqual({ microsoft: "m365", role: "service" });
+      expect(prefillFromProfile(null)).toEqual({});
+      const titles: Array<[string, string | undefined]> = [
+        ["General Manager", "owner"], ["Sales Manager", "sales"], ["F&I Manager", "finance"], ["Title Officer", "legal"],
+        ["Service Technician", "field"], ["IT Manager", "it"], ["Office Manager", "admin"], ["Project Coordinator", "operations"],
+        ["Marketing Director", "marketing"], ["Chief Technology Officer", "it"], ["Account Executive", "sales"], ["", undefined],
+      ];
+      for (const [title, role] of titles) expect(roleFromTitle(title), title).toBe(role);
+    });
+
+    it("puts a Copilot license that is already paid for first", () => {
+      const r = recommend(base, profile({ copilotLicense: true }));
+      expect(r.path[0].options).toContain("m365_copilot");
+      expect(r.known!.notes.join(" ")).toMatch(/already have a Microsoft 365 Copilot license/);
+    });
+
+    it("never suggests what the computer will not run easily", () => {
+      const r = recommend(base, profile({ devices: [device({ release: "Windows 10", memoryGb: 4, freeGb: 6 })], aiApps: ["ChatGPT", "Ollama"] }));
+      const notes = r.known!.notes.join(" ");
+      expect(notes).toMatch(/Windows 10, which stopped getting regular security updates/);
+      expect(notes).toMatch(/4 GB of memory\. Use AI in the browser/);
+      expect(notes).toMatch(/only 6 GB of storage free/);
+      expect(notes).toMatch(/ChatGPT is already on your computer\. Use it only signed in with a company business account/);
+      expect(notes).toMatch(/Ollama runs AI models on your own computer/);
+      const chatgpt = r.scored.find((x) => x.key === "chatgpt")!;
+      expect(chatgpt.cautions.join(" ")).toMatch(/in the browser on your current computer/);
+      expect(r.known!.facts).toContain("Your Windows 10 computer, Dell Latitude 5440, 4 GB memory, 6 of 512 GB storage free");
+    });
+
+    it("points phone only workers to the mobile apps, and keeps private models off laptops", () => {
+      const phone = recommend(base, profile({ devices: [device({ kind: "phone", os: "iOS", release: "iOS 18", memoryGb: null, storageGb: null, freeGb: null })] }));
+      expect(phone.known!.notes.join(" ")).toMatch(/phones or tablets/);
+      const regulated = recommend({ ...base, data: "regulated", invest: "project", support: "partner" }, profile());
+      expect(regulated.known!.notes.join(" ")).toMatch(/server NOIT Group sets up for your company, not on your computer/);
+    });
+
+    it("says nothing about hardware it does not know, and follows the writing rules", () => {
+      expect(recommend(base, profile({ devices: [] })).known!.notes).toEqual([]);
+      expect(recommend(base).known).toBeNull();
+      const all = recommend(base, profile({ copilotLicense: true, desktopOffice: false, aiApps: ["Claude", "ChatGPT", "LM Studio"], devices: [device({ release: "Windows 10", memoryGb: 4, freeGb: 2, arch: "ARM64" })] }));
+      for (const text of [...all.known!.notes, ...all.known!.facts]) {
+        expect(text, text).not.toMatch(/\s[-\u2013\u2014]\s|\u2014|\u2013/);
+        for (const sentence of text.split(/(?<=[.!?])\s+/)) expect(sentence, sentence).not.toMatch(/^(And|But|Or|So|Yet|Nor|For)\b/);
+      }
+    });
   });
 
   it("keeps every score between 0 and 100", () => {

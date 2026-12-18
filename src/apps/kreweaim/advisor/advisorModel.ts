@@ -13,9 +13,16 @@
  * class. Every option is scored from the answers and shown with its reasons,
  * so a person can see why something fits and why something does not yet.
  *
+ * For people at NOIT's client companies, the page also passes what NOIT
+ * already knows from managing their systems (job title, licenses, their
+ * computer, software found on it). That fills in a few answers, adds facts to
+ * the reasons, and keeps the path to what their hardware runs easily.
+ *
  * Copy here follows NOIT's writing rules: no dash used as punctuation in prose,
  * and no sentence opens with And, But, Or, So, Yet, Nor or For.
  */
+
+import type { KnownProfile } from "../../../services/advisorService";
 
 // ─── Questions ──────────────────────────────────────────────────────
 
@@ -476,6 +483,13 @@ export interface SetupAdvice {
   points: string[];
 }
 
+export interface KnownFit {
+  /** What NOIT knows, as plain facts to show the person. */
+  facts: string[];
+  /** What those facts change about the advice. */
+  notes: string[];
+}
+
 export interface Recommendation {
   complete: boolean;
   scored: Scored[];
@@ -483,6 +497,7 @@ export interface Recommendation {
   plan: PlanAdvice;
   setup: SetupAdvice;
   roleIdeas: string[];
+  known: KnownFit | null;
 }
 
 export const ROLE_IDEAS: Record<Role, string[]> = {
@@ -648,9 +663,9 @@ function buildPath(a: Answers, byKey: Record<OptionKey, Scored>): PathStep[] {
 }
 
 /** The whole recommendation from a set of answers. Deterministic: same answers, same result. */
-export function recommend(a: Answers): Recommendation {
+export function recommend(a: Answers, known: KnownProfile | null = null): Recommendation {
   const keys = Object.keys(OPTIONS) as OptionKey[];
-  const scored = keys.map((k) => scoreOption(k, a));
+  const scored = keys.map((k) => adjustForKnown(scoreOption(k, a), a, known));
   const byKey = Object.fromEntries(scored.map((s) => [s.key, s])) as Record<OptionKey, Scored>;
   const path = buildPath(a, byKey);
   return {
@@ -660,7 +675,122 @@ export function recommend(a: Answers): Recommendation {
     plan: planAdvice(a),
     setup: setupAdvice(a, path),
     roleIdeas: a.role ? ROLE_IDEAS[a.role] : [],
+    known: known ? knownFit(known, path) : null,
   };
+}
+
+// ─── What NOIT already knows ────────────────────────────────────────
+
+/** Job title words to a role. Order matters: "Sales Manager" is sales, "General Manager" is an owner or executive. */
+const ROLE_WORDS: Array<[RegExp, Role]> = [
+  [/attorney|lawyer|paralegal|counsel|legal|\btitle\b|closer|escrow|compliance|abstract/i, "legal"],
+  [/account(ant|ing)|controller|\bcfo\b|bookkeep|payroll|financ|\bf ?& ?i\b|billing|payable|receivable|treasur/i, "finance"],
+  [/\bIT\b/, "it"],
+  [/technology|developer|software|network|systems? admin|\bcto\b|\bcio\b|help ?desk/i, "it"],
+  [/sales|account executive|business development|\bbdc\b|leasing/i, "sales"],
+  [/marketing|brand|social media|communications|content/i, "marketing"],
+  [/service advisor|service writer|customer (service|support|success|care)|client (services|support)|support/i, "service"],
+  [/admin|office manager|\bhr\b|human resources|recruit|receptionist|assistant/i, "admin"],
+  [/technician|mechanic|installer|driver|field|\bshop\b|warehouse|porter|detailer|foreman|superintendent|hygienist/i, "field"],
+  [/owner|president|\bceo\b|\bcoo\b|founder|principal|partner|chief|vice president|\bvp\b|general manager/i, "owner"],
+  [/operations|project|manager|director|coordinator|dispatch|schedul|logistics|parts/i, "operations"],
+];
+
+export function roleFromTitle(title: string | null | undefined): Role | undefined {
+  if (!title) return undefined;
+  return ROLE_WORDS.find(([re]) => re.test(title))?.[1];
+}
+
+/** Answers NOIT can fill in for the person. They are shown as answered and stay theirs to change. */
+export function prefillFromProfile(p: KnownProfile | null | undefined): Partial<Answers> {
+  if (!p) return {};
+  const out: Partial<Answers> = {};
+  if (p.microsoft365) out.microsoft = "m365";
+  const role = roleFromTitle(p.jobTitle);
+  if (role) out.role = role;
+  return out;
+}
+
+const listText = (items: string[]) => (items.length <= 1 ? items[0] ?? "" : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+function deviceText(d: KnownProfile["devices"][number]): string {
+  const what = d.release ?? d.os;
+  const parts = [
+    `${what} ${d.kind}`,
+    [d.manufacturer, d.model].filter(Boolean).join(" "),
+    d.memoryGb ? `${d.memoryGb} GB memory` : "",
+    d.freeGb !== null && d.storageGb ? `${d.freeGb} of ${d.storageGb} GB storage free` : "",
+  ];
+  return parts.filter(Boolean).join(", ");
+}
+
+const computers = (p: KnownProfile) => p.devices.filter((d) => d.kind === "computer");
+const lowMemory = (p: KnownProfile) => computers(p).some((d) => d.memoryGb !== null && d.memoryGb < 8);
+const onWindows10 = (p: KnownProfile) => computers(p).some((d) => d.release === "Windows 10");
+const CHAT_APPS = ["ChatGPT", "Claude", "Perplexity", "Grok", "Google Gemini"];
+const LOCAL_MODEL_APPS = ["Ollama", "LM Studio"];
+
+/** Scores and reasons, nudged by facts NOIT knows. Only facts move a score; nothing is guessed. */
+function adjustForKnown(s: Scored, a: Answers, p: KnownProfile | null): Scored {
+  if (!p) return s;
+  let score = s.score;
+  const reasons = [...s.reasons];
+  const cautions = [...s.cautions];
+  if (s.key === "m365_copilot" && p.copilotLicense) {
+    score += 25;
+    reasons.unshift("You already have a Microsoft 365 Copilot license, so it is paid for.");
+  }
+  if (s.key === "copilot_chat" && p.microsoft365 && a.microsoft !== "m365") {
+    reasons.push("NOIT's records show a Microsoft 365 work account for you.");
+  }
+  if (s.key === "chatgpt" || s.key === "claude") {
+    const app = s.key === "chatgpt" ? "ChatGPT" : "Claude";
+    if (p.aiApps.includes(app)) cautions.push(`${app} is already installed on your computer. Use it only signed in with a company business account.`);
+    if (lowMemory(p) || onWindows10(p)) cautions.push("Use it in the browser on your current computer rather than installing the desktop app.");
+  }
+  const bounded = Math.max(0, Math.min(100, score));
+  return { ...s, score: bounded, fit: fitFor(bounded), reasons, cautions };
+}
+
+/** The facts to show, and what they change, so nothing suggested is beyond the person's hardware. */
+export function knownFit(p: KnownProfile, path: PathStep[]): KnownFit {
+  const facts: string[] = [];
+  if (p.jobTitle) facts.push(`Job title: ${p.jobTitle}${p.department ? `, ${p.department}` : ""}`);
+  if (p.licenses.length) facts.push(`Microsoft licenses: ${p.licenses.join(", ")}`);
+  for (const d of p.devices) facts.push(`Your ${deviceText(d)}`);
+  if (p.aiApps.length) facts.push(`AI apps on your computer: ${p.aiApps.join(", ")}`);
+  if (p.businessApps.length) facts.push(`Software we see: ${p.businessApps.join(", ")}`);
+
+  const notes: string[] = [];
+  if (p.copilotLicense) notes.push("You already have a Microsoft 365 Copilot license. It is paid for, so it is the place to start.");
+  if (p.microsoft365 && !p.desktopOffice) {
+    notes.push("Your Microsoft license covers Office on the web and on your phone, not the desktop apps. Copilot Chat works on the web too.");
+  }
+  if (onWindows10(p)) {
+    notes.push("Your computer runs Windows 10, which stopped getting regular security updates in October 2025. Plan to upgrade or replace it with NOIT Group. Copilot, ChatGPT and Claude all work in the browser in the meantime.");
+  }
+  const memory = computers(p).find((d) => d.memoryGb !== null && d.memoryGb < 8)?.memoryGb;
+  if (memory) notes.push(`Your computer has ${memory} GB of memory. Use AI in the browser rather than desktop apps, and keep open tabs to a few.`);
+  const free = computers(p).find((d) => d.freeGb !== null && d.freeGb < 10)?.freeGb;
+  if (free !== undefined && free !== null) notes.push(`Your computer has only ${free} GB of storage free. Free some up before installing anything new.`);
+  if (computers(p).some((d) => d.arch === "ARM64")) {
+    notes.push("Your computer has an ARM processor. Copilot runs well on it. Check with NOIT Group before installing other AI desktop apps.");
+  }
+  if (p.devices.length && !computers(p).length) {
+    notes.push("The devices NOIT manages for you are phones or tablets. The Copilot, ChatGPT and Claude mobile apps all work well, and talking to them is often quicker than typing.");
+  }
+  const chat = p.aiApps.filter((x) => CHAT_APPS.includes(x));
+  if (chat.length) {
+    notes.push(`${listText(chat)} ${chat.length === 1 ? "is" : "are"} already on your computer. Use ${chat.length === 1 ? "it" : "them"} only signed in with a company business account, never a personal one. NOIT Group can check how ${chat.length === 1 ? "it is" : "they are"} set up.`);
+  }
+  const local = p.aiApps.filter((x) => LOCAL_MODEL_APPS.includes(x));
+  if (local.length) {
+    notes.push(`${listText(local)} runs AI models on your own computer. Keep company information out of it until NOIT Group reviews it: private models belong on a company server NOIT Group sets up.`);
+  }
+  if (path.some((step) => step.options.includes("private_models"))) {
+    notes.push("Private models would run on a server NOIT Group sets up for your company, not on your computer.");
+  }
+  return { facts, notes };
 }
 
 /** A plain text summary, short enough to send to NOIT with a request (1,000 characters). */

@@ -29,7 +29,7 @@ import {
   type AdvisorSessionFull,
   type AdvisorSummary,
 } from "../../services/advisorService";
-import { OPTIONS, QUESTIONS, type OptionKey } from "./advisor/advisorModel";
+import { knownFit, OPTIONS, QUESTIONS, recommend, type Answers, type OptionKey } from "./advisor/advisorModel";
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: "20px", maxWidth: "1200px" },
@@ -309,6 +309,29 @@ export function AdvisorReviewPage() {
                     </div>
                   ) : (
                     <Text className={styles.muted}>No answers yet.</Text>
+                  )}
+
+                  {open.session.known && (
+                    <>
+                      <Text weight="semibold">What NOIT knew</Text>
+                      {(() => {
+                        const fit = knownFit(open.session.known, recommend(open.session.answers as Answers, open.session.known).path);
+                        return (
+                          <ul style={{ margin: 0, paddingLeft: "20px" }}>
+                            {[...fit.facts, ...fit.notes].map((line) => (
+                              <li key={line}>
+                                <Text>{line}</Text>
+                              </li>
+                            ))}
+                            {open.session.known.gaps.length > 0 && (
+                              <li>
+                                <Text className={styles.muted}>Could not read: {open.session.known.gaps.join(", ")}</Text>
+                              </li>
+                            )}
+                          </ul>
+                        );
+                      })()}
+                    </>
                   )}
 
                   {open.session.result && (

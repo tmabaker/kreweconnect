@@ -11,12 +11,41 @@ export interface AdvisorTurn {
   rating?: "helped" | "not_helpful";
 }
 
+/** What NOIT already knows about a person at a client company (api/src/lib/advisorProfile.ts). */
+export interface KnownDevice {
+  kind: "computer" | "phone" | "tablet";
+  os: string;
+  release: string | null;
+  manufacturer: string | null;
+  model: string | null;
+  memoryGb: number | null;
+  storageGb: number | null;
+  freeGb: number | null;
+  arch: string | null;
+  lastSeen: string | null;
+}
+
+export interface KnownProfile {
+  readAt: string;
+  jobTitle: string | null;
+  department: string | null;
+  licenses: string[];
+  microsoft365: boolean;
+  desktopOffice: boolean;
+  copilotLicense: boolean;
+  devices: KnownDevice[];
+  aiApps: string[];
+  businessApps: string[];
+  gaps: string[];
+}
+
 export interface AdvisorSessionView {
   id: string;
   answers: Record<string, string | string[]>;
   thread: AdvisorTurn[];
   rating: { helped: boolean; note: string | null; at: string } | null;
   sentToNoitAt: string | null;
+  known: KnownProfile | null;
   turnsLeft: number;
 }
 
@@ -96,6 +125,7 @@ export interface AdvisorSessionFull {
   rating: { helped: boolean; note: string | null; at: string } | null;
   thread: Array<AdvisorTurn & { model?: string }>;
   events: Array<{ at: string; type: string; detail?: string }>;
+  known?: KnownProfile | null;
 }
 
 export async function fetchAdvisorReview(): Promise<{ sessions: AdvisorSummary[]; tenants: Record<string, string> }> {

@@ -13,6 +13,11 @@
  *
  * A person reads and writes only sessions they started (tid + oid from their
  * token). The review routes refuse anyone outside NOIT.
+ *
+ * For people at NOIT and its client companies, starting a session also reads
+ * what NOIT already knows about them from Graph (lib/advisorProfile.ts): job
+ * title, licenses, their Intune devices and notable software. People at any
+ * other company get the generic advisor and Graph is never called.
  */
 
 import { app } from "@azure/functions";
@@ -38,11 +43,23 @@ import {
   type SessionOwner,
 } from "../lib/kreweaimAdvisor";
 import { NotFoundError } from "../lib/http";
+import { readKnownProfile, type KnownProfile } from "../lib/advisorProfile";
 
 const noStore = { "Cache-Control": "no-store" };
 
 function owner(caller: CallerContext): SessionOwner {
   return { tenantId: caller.tenantId, userId: caller.userObjectId, upn: caller.userPrincipalName };
+}
+
+/** NOIT and its client companies: the tenants whose systems NOIT manages. Everyone else gets the generic advisor. */
+function isKnownTenant(tenantId: string): boolean {
+  const t = tenantId.toLowerCase();
+  return t === config.mspTenantId.toLowerCase() || config.clientTenants.some((c) => c.id.toLowerCase() === t);
+}
+
+async function knownProfile(caller: CallerContext): Promise<KnownProfile | null> {
+  if (!isKnownTenant(caller.tenantId) || !caller.userObjectId) return null;
+  return readKnownProfile(caller.tenantId, caller.userObjectId).catch(() => null);
 }
 
 function sessionId(params: Record<string, string>): string {
@@ -57,7 +74,7 @@ app.http("kreweaimAdvisorStart", {
   route: "kreweaim/advisor/sessions",
   handler: withAuth(async (request, caller) => {
     const body = await readJsonBody(request);
-    let session = await createSession(owner(caller));
+    let session = await createSession(owner(caller), await knownProfile(caller));
     const answers = cleanAnswers(body.answers);
     if (Object.keys(answers).length) {
       session = await updateOwnSession(owner(caller), session.id, (s) => {
