@@ -54,7 +54,13 @@ function normalize(raw, source) {
   // People copied on notifications by rule: { name, email, types: [hire|change|termination], departments: [...] }.
   // No departments means every department.
   p.mail.watchers = (Array.isArray(p.mail.watchers) ? p.mail.watchers : []).filter(w => w && /@/.test(String(w.email || '')));
-  p.features = Object.assign({ confidentialHires: true }, raw.features || {});
+  // Optional modules, off unless the profile turns them on: performance (metrics, goals, reviews),
+  // training (courses, calendar, assignments, completions), careers (public resume intake) and
+  // selfService (any active employee in the client tenant may sign in to see and complete their own items).
+  p.features = Object.assign({ confidentialHires: true, performance: false, training: false, careers: false, selfService: false }, raw.features || {});
+  p.performance = require('./modules-config').performance(raw.performance);
+  p.training = require('./modules-config').training(raw.training);
+  p.careers = require('./modules-config').careers(raw.careers);
   p.workflowHelp = raw.workflowHelp || {};
   p.accessProfiles = raw.accessProfiles || { groups: {} };
   p.itPartner = raw.itPartner || null;

@@ -11,25 +11,31 @@ const ROLES = ['manager', 'hr', 'it', 'admin'];
 const PK = 'access';
 
 // Which roles satisfy a required role. hr and admin can do everything a manager can do.
+// "employee" is never granted: it is how an active employee with no access entry signs in when the profile turns on
+// selfService. Routes refuse it unless they opt in (http.route's employee option), so it reaches only the caller's own items.
 const SATISFIES = {
+  employee: ['employee', 'manager', 'hr', 'it', 'admin'],
   manager: ['manager', 'hr', 'admin'],
   hr: ['hr', 'admin'],
   it: ['it', 'admin'],
   admin: ['admin']
 };
 
-function makeCaller(p, entry, bootstrap) {
-  const role = bootstrap ? 'admin' : (entry && entry.active !== false ? entry.role : null);
-  const stores = bootstrap ? ['*'] : ((entry && entry.stores && entry.stores.length) ? entry.stores : ['*']);
+function makeCaller(p, entry, bootstrap, self) {
+  let role = bootstrap ? 'admin' : (entry && entry.active !== false ? entry.role : null);
+  if (!role && self) role = 'employee';
+  const stores = role === 'employee' ? [] : (bootstrap ? ['*'] : ((entry && entry.stores && entry.stores.length) ? entry.stores : ['*']));
   const caller = {
     upn: p.upn, name: (entry && entry.displayName) || p.name, tid: p.tid, oid: p.oid, role, stores,
     isBootstrapAdmin: !!bootstrap,
+    // The caller's own people record (by work email), when self-service is on. Staff have one too.
+    personId: self ? self.id : '',
     can(required) {
       const list = Array.isArray(required) ? required : [required];
       return list.some(r => (SATISFIES[r] || []).includes(role));
     },
-    seesAll() { return role === 'hr' || role === 'it' || role === 'admin' || stores.includes('*'); },
-    inScope(storeId) { return this.seesAll() || (storeId && stores.includes(storeId)); }
+    seesAll() { if (role === 'employee') return false; return role === 'hr' || role === 'it' || role === 'admin' || stores.includes('*'); },
+    inScope(storeId) { if (role === 'employee') return false; return this.seesAll() || (storeId && stores.includes(storeId)); }
   };
   return caller;
 }
@@ -56,6 +62,18 @@ function seedFromProfile() {
   return seeded.promise;
 }
 
+// Self-service: the signed-in person's own record, matched on work email. Only people who currently work
+// there count, and only sign-ins from the client's own tenant (never the MSP's), so a staff record cannot be
+// claimed from another tenant.
+const SELF_STATUSES = ['active', 'changing', 'hired', 'terminating'];
+async function selfPerson(p) {
+  if (!data.features.selfService || !p || !p.upn) return null;
+  const rows = await getStore().list('people', 'people');
+  const me = rows.find(x => x.workEmail && x.workEmail.toLowerCase() === p.upn && SELF_STATUSES.includes(x.status));
+  return me || null;
+}
+function selfTenantOk(p) { return !p.tid || !config.tenantId || p.tid === config.tenantId; }
+
 async function resolveCaller(request) {
   const p = principal.fromRequest(request);
   if (!p || !p.upn) return null;
@@ -63,7 +81,8 @@ async function resolveCaller(request) {
   if (p.tid && !config.allowedTenantIds.includes(p.tid)) return makeCaller(p, null, false);
   const bootstrap = config.bootstrapAdmins.includes(p.upn);
   const entry = await lookup(p.upn);
-  const caller = makeCaller(p, entry, bootstrap);
+  const self = data.features.selfService ? await selfPerson(p) : null;
+  const caller = makeCaller(p, entry, bootstrap, self && (entry || bootstrap || selfTenantOk(p)) ? self : null);
   if (entry && caller.role) {
     // Light-touch "last seen" so admins can spot dormant accounts. Best effort.
     const now = new Date().toISOString();
@@ -82,7 +101,8 @@ async function rolesForLogin(swaPrincipal) {
   await seedFromProfile();
   const bootstrap = config.bootstrapAdmins.includes(p.upn);
   const entry = await lookup(p.upn);
-  const caller = makeCaller(p, entry, bootstrap);
+  const self = !bootstrap && !(entry && entry.active !== false) && selfTenantOk(p) ? await selfPerson(p) : null;
+  const caller = makeCaller(p, entry, bootstrap, self);
   if (!caller.role) return [];
   return ['portal', caller.role];
 }
@@ -110,4 +130,4 @@ async function saveAccess(entry, actor) {
 
 async function removeAccess(upn) { await getStore().remove('access', PK, String(upn).toLowerCase()); }
 
-module.exports = { ROLES, seedFromProfile, resolveCaller, rolesForLogin, listAccess, saveAccess, removeAccess, lookup, makeCaller };
+module.exports = { ROLES, seedFromProfile, resolveCaller, rolesForLogin, listAccess, saveAccess, removeAccess, lookup, makeCaller, SELF_STATUSES };

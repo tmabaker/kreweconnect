@@ -21,10 +21,26 @@ app.http('roles', { methods: ['POST'], authLevel: 'anonymous', route: 'roles', h
 app.http('me', { methods: ['GET'], authLevel: 'anonymous', route: 'me', handler: route(async (request, context) => {
   const caller = await access.resolveCaller(request);
   if (!caller) return json(401, { signedIn: false });
-  return ok({ signedIn: true, upn: caller.upn, name: caller.name, role: caller.role, stores: caller.stores, tenantId: caller.tid, isBootstrapAdmin: caller.isBootstrapAdmin, hasAccess: !!caller.role });
+  return ok({ signedIn: true, upn: caller.upn, name: caller.name, role: caller.role, stores: caller.stores, tenantId: caller.tid, isBootstrapAdmin: caller.isBootstrapAdmin, hasAccess: !!caller.role, personId: caller.personId || '' });
 }, { anonymous: true }) });
 
+// What the optional modules need on screen. Rating scales and review types are not sensitive.
+function moduleConfig() {
+  return {
+    features: data.features,
+    performance: data.features.performance ? data.performance : null,
+    training: data.features.training ? { creditLabel: data.training.creditLabel, categories: data.training.categories, formats: data.training.formats, requireVerification: data.training.requireVerification, maxEvidenceBytes: data.training.maxEvidenceBytes } : null,
+    careers: data.features.careers ? { publicPath: '/careers', retentionDays: data.careers.retentionDays } : null
+  };
+}
+
 app.http('config', { methods: ['GET'], authLevel: 'anonymous', route: 'config', handler: route(async (request, context, caller) => {
+  // A self-service employee gets branding, wording and the module settings, nothing about workflows or access.
+  if (caller.role === 'employee') {
+    return ok(Object.assign({ client: { name: data.client.name, helpdesk: data.client.helpdesk, operatedBy: data.client.operatedBy }, stores: data.stores.map(s => ({ id: s.id, name: s.name })), departments: data.departments, jobTitles: [],
+      vocab: data.vocab, branding: data.branding, personStatus: model.PERSON_STATUS, workflow: {}, help: require('../lib/help').forCaller(data.help, 'employee'), directoryAvailable: false, mailEnabled: config.mail.enabled,
+      me: { upn: caller.upn, name: caller.name, role: caller.role, stores: [], personId: caller.personId } }, moduleConfig()));
+  }
   const stageMeta = {};
   for (const [type, def] of Object.entries(model.TYPES)) {
     stageMeta[type] = { label: def.label, stages: Object.fromEntries(Object.entries(def.stages).map(([k, s]) => [k, { label: s.label, owner: s.owner, step: s.step, help: s.help || '' }])) };
@@ -43,6 +59,7 @@ app.http('config', { methods: ['GET'], authLevel: 'anonymous', route: 'config', 
     payStructures: data.payStructures,
     help: require('../lib/help').forCaller(data.help, caller.role),
     directoryAvailable: graph.configured(), mailEnabled: config.mail.enabled,
-    me: { upn: caller.upn, name: caller.name, role: caller.role, stores: caller.stores }
+    me: { upn: caller.upn, name: caller.name, role: caller.role, stores: caller.stores, personId: caller.personId || '' },
+    ...moduleConfig(), features: data.features
   });
-}) });
+}, { employee: true }) });

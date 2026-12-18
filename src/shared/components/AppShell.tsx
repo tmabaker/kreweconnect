@@ -32,6 +32,7 @@ import {
   PeopleTeam24Regular,
   Navigation24Regular,
   LockClosed16Regular,
+  TaskListLtr24Regular,
 } from "@fluentui/react-icons";
 import { TenantSwitcher } from "../../components/TenantSwitcher";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -186,6 +187,8 @@ const navItems = [
   { path: "/krewebenchmark", label: "True Cost", icon: <BenchmarkIcon />, section: "KreweBenchmark", module: "krewebenchmark" },
   { path: "/kreweconnect/directory", label: "Directory", icon: <People24Regular />, section: "KreweConnect" },
   { path: "/kreweconnect/org-chart", label: "Org Chart", icon: <Organization24Regular />, section: null, indent: true },
+  // My Work: an employee's own training, goals and reviews from their company's KreweWorks portal.
+  { path: "/kreweconnect/my-work", label: "My Work", icon: <TaskListLtr24Regular />, section: null, indent: true, clientOnly: true, module: "kreweworks" },
   { path: "/krewereview", label: "Dashboard", icon: <Gavel24Regular />, section: "KreweReview", module: "krewereview" },
   { path: "/krewereview/all", label: "All Contracts", icon: <DocumentText24Regular />, section: null, indent: true, mspOnly: true },
   { path: "/krewereview/renewals", label: "Renewals", icon: <CalendarClock24Regular />, section: null, indent: true, mspOnly: true },

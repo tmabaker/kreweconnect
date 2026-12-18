@@ -6,23 +6,31 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 
-const TABLES = ['people', 'requests', 'events', 'access', 'settings'];
+// The last group backs the optional performance, training and careers modules. Tables are created on
+// first use, so a client that never turns a module on just carries a few empty tables.
+const TABLES = ['people', 'requests', 'events', 'access', 'settings', 'metrics', 'goals', 'reviews', 'courses', 'sessions', 'assignments', 'postings', 'candidates'];
+
+// The careers intake (public resume drop) lives in its own store, ideally its own storage account
+// with Defender for Storage malware scanning, so nothing anonymous ever writes to the portal's data.
+const INTAKE_TABLES = ['intake', 'settings'];
 
 class MemoryStore {
-  constructor(dataDir) {
+  constructor(dataDir, opts) {
     this.dataDir = dataDir || '';
+    this.fileName = (opts && opts.fileName) || 'portal-data.json';
+    this.tables = (opts && opts.tables) || TABLES;
     this.data = {};
     this.blobs = {};
-    for (const t of TABLES) this.data[t] = new Map();
+    for (const t of this.tables) this.data[t] = new Map();
     this._load();
   }
-  _file() { return this.dataDir ? path.join(this.dataDir, 'portal-data.json') : ''; }
+  _file() { return this.dataDir ? path.join(this.dataDir, this.fileName) : ''; }
   _load() {
     const f = this._file();
     if (!f || !fs.existsSync(f)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(f, 'utf8'));
-      for (const t of TABLES) for (const [k, v] of Object.entries(raw[t] || {})) this.data[t].set(k, v);
+      for (const t of this.tables) for (const [k, v] of Object.entries(raw[t] || {})) this.data[t].set(k, v);
       this.blobs = raw.blobs || {};
     } catch (e) { /* start empty */ }
   }
@@ -30,7 +38,7 @@ class MemoryStore {
     const f = this._file();
     if (!f) return;
     const raw = { blobs: this.blobs };
-    for (const t of TABLES) raw[t] = Object.fromEntries(this.data[t]);
+    for (const t of this.tables) raw[t] = Object.fromEntries(this.data[t]);
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, JSON.stringify(raw, null, 1));
   }
@@ -51,23 +59,28 @@ class MemoryStore {
   async putBlob(name, buffer, contentType) { this.blobs[name] = { contentType, data: buffer.toString('base64') }; this._save(); }
   async getBlob(name) { const b = this.blobs[name]; return b ? { contentType: b.contentType, data: Buffer.from(b.data, 'base64') } : null; }
   async deleteBlob(name) { delete this.blobs[name]; this._save(); }
+  // Blob index tags. In Azure, Defender for Storage writes its scan result here; tests and dev set them by hand.
+  async getBlobTags(name) { const b = this.blobs[name]; return b ? Object.assign({}, b.tags || {}) : null; }
+  async setBlobTags(name, tags) { if (this.blobs[name]) { this.blobs[name].tags = Object.assign({}, tags); this._save(); } }
 }
 
 // Azure Table Storage keeps flat properties. Nested objects are serialized into a single JSON column.
 class AzureStore {
-  constructor(connection) {
+  constructor(connection, opts) {
     const { TableClient } = require('@azure/data-tables');
     const { BlobServiceClient } = require('@azure/storage-blob');
+    this.tables = (opts && opts.tables) || TABLES;
+    const prefix = (opts && opts.tablePrefix) || config.tablePrefix;
     this.clients = {};
-    for (const t of TABLES) this.clients[t] = TableClient.fromConnectionString(connection, `${config.tablePrefix}${t}`);
+    for (const t of this.tables) this.clients[t] = TableClient.fromConnectionString(connection, `${prefix}${t}`);
     this.blobService = BlobServiceClient.fromConnectionString(connection);
-    this.container = this.blobService.getContainerClient(config.blobContainer);
+    this.container = this.blobService.getContainerClient((opts && opts.container) || config.blobContainer);
     this.ready = null;
   }
   async _ensure() {
     if (!this.ready) {
       this.ready = (async () => {
-        for (const t of TABLES) await this.clients[t].createTable().catch(err => { if (!/TableAlreadyExists|409/.test(String(err && (err.message || err.statusCode)))) throw err; });
+        for (const t of this.tables) await this.clients[t].createTable().catch(err => { if (!/TableAlreadyExists|409/.test(String(err && (err.message || err.statusCode)))) throw err; });
         await this.container.createIfNotExists();
       })();
     }
@@ -116,6 +129,12 @@ class AzureStore {
     return { contentType: dl.contentType, data: Buffer.concat(chunks) };
   }
   async deleteBlob(name) { await this._ensure(); await this.container.getBlockBlobClient(name).deleteIfExists(); }
+  async getBlobTags(name) {
+    await this._ensure();
+    try { return (await this.container.getBlockBlobClient(name).getTags()).tags || {}; }
+    catch (err) { if (err.statusCode === 404) return null; throw err; }
+  }
+  async setBlobTags(name, tags) { await this._ensure(); await this.container.getBlockBlobClient(name).setTags(tags); }
 }
 
 let instance = null;
@@ -126,4 +145,16 @@ function getStore() {
 }
 function resetStore(custom) { instance = custom || null; }
 
-module.exports = { getStore, resetStore, MemoryStore, TABLES };
+// The intake store. Production needs its own connection (PORTAL_INTAKE_STORAGE_CONNECTION): with only
+// the portal's connection set, there is no intake store and the public form refuses uploads (fail closed).
+let intake;
+function getIntakeStore() {
+  if (intake !== undefined) return intake;
+  if (config.intakeStorageConnection) intake = new AzureStore(config.intakeStorageConnection, { tables: INTAKE_TABLES, tablePrefix: `${config.tablePrefix}in`, container: config.intakeContainer });
+  else if (config.storageConnection) intake = null;
+  else intake = new MemoryStore(config.dataDir, { fileName: 'intake-data.json', tables: INTAKE_TABLES });
+  return intake;
+}
+function resetIntakeStore(custom) { intake = custom === undefined ? undefined : custom; }
+
+module.exports = { getStore, resetStore, getIntakeStore, resetIntakeStore, MemoryStore, TABLES, INTAKE_TABLES };

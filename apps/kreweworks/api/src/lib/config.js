@@ -18,6 +18,9 @@ const config = {
   storageConnection: env.PORTAL_STORAGE_CONNECTION || '',
   tablePrefix: env.PORTAL_TABLE_PREFIX || p.deploy.tablePrefix || `kw${slug.replace(/[^a-z0-9]/gi, '').toLowerCase()}`,
   blobContainer: env.PORTAL_BLOB_CONTAINER || p.deploy.blobContainer || `kw-${slug}-attachments`,
+  // The careers intake's own storage account (Defender for Storage malware scanning on). Never the portal's.
+  intakeStorageConnection: env.PORTAL_INTAKE_STORAGE_CONNECTION || '',
+  intakeContainer: env.PORTAL_INTAKE_CONTAINER || `kw-${slug}-intake`,
   dataDir: env.PORTAL_DATA_DIR || '', // local JSON persistence when no storage connection (dev only)
   graph: {
     tenantId: env.PORTAL_GRAPH_TENANT_ID || tenantId,

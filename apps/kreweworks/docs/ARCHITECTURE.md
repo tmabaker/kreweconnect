@@ -41,8 +41,66 @@
 | `techtools` | optional NOIT Tech Tools page names for prefilled IT links (`addUser`, `modifyUser`, `removeUser`) |
 | `workflowHelp` | optional per-stage help text, keyed `"hire.started"` etc.; `{hrSystem}` and `{location}` are filled in |
 | `features.confidentialHires` | default `true` |
+| `features.performance`, `features.training`, `features.careers`, `features.selfService` | optional modules, all default `false`; a module's routes answer 404 while its feature is off |
+| `performance` | optional `reviewTypes` (`key`, `label`, `afterHireDays`, `anniversary`, `selfReview`), `ratingScale` (`value`, `label`), `acknowledgment` text |
+| `training` | optional `creditLabel` (for example "CLE hours"), `categories`, `formats`, `requireVerification` (default `true`: HR or the manager confirms each completion), `notifyOnAssign`, `maxEvidenceBytes` |
+| `careers` | optional `title`, `intro`, `consent`, `eeo`, `notify`, `maxBytes`, `dailyLimit`, `perSourceHourlyLimit`, `retentionDays` (unhired applicants are purged after this many days), `askLocation`, `malwareScan` (`defender`, the default and the only value a live site honors, or `none` for local development), `intakeRetentionDays` (default 30) |
 | `itPartner` | optional co-managed partner description shown to IT |
 | `initialAccess` | optional first access list (`upn`, `displayName`, `role`, optional `stores`); fills the access table only while it is empty, so later changes made in the portal stand |
+
+## Optional modules
+
+Four modules ship in the engine and stay off until a profile turns them on.
+
+- **Performance** (`features.performance`): an HR metric library, goals with check-ins, and
+  reviews that move from scheduled to in progress, shared, acknowledged and closed. Ratings stay
+  hidden from the employee until the reviewer shares the review, and HR notes are visible to HR
+  only. Review types can be scheduled from the hire date (`afterHireDays`) or on the anniversary.
+- **Training** (`features.training`): courses with credit hours and recurrence, scheduled sessions
+  with calendar (`.ics`) downloads, assignments by person, title, department or location, and
+  completion with evidence (PDF, image or Word) that HR or the manager verifies.
+- **Careers** (`features.careers`): a public page at `/careers` that accepts resumes without a job
+  application link, for an open posting or as a general application. The intake is walled off: a
+  submission lands in a separate intake store (its own storage account, set by
+  `PORTAL_INTAKE_STORAGE_CONNECTION`), never in the portal's data, and nobody can open the file there.
+  It must pass two checks before HR can release it into the applicant pool:
+  1. **Content checks** at the door (`lib/resume-check.js`): PDF, .docx or plain text only, judged by
+     the bytes; legacy .doc and RTF refused; no macros, ActiveX, embedded or linked objects, remote
+     templates, DDE fields, PDF scripts, launch actions, attached files, data-submitting forms or
+     encryption, including inside compressed PDF object streams. A failing file is never stored.
+  2. **Malware scan** by Defender for Storage on the intake account, read from the blob index tag it
+     writes. "Malicious" deletes the file at once; no result in 24 hours marks the scan failed.
+  Release re-checks the file's SHA-256 against the one taken at submission, copies it into the
+  portal's store and removes it from the intake. Without an intake connection in production the
+  public form answers 503 (fail closed). A honeypot field and rate limits deter bots, and the
+  sender's address is kept only as a salted hash. One click turns an applicant into the hire form.
+- **Self-service** (`features.selfService`, optional and off for current clients, who show
+  employees their records in KreweConnect instead): adds the derived role `employee`. Nobody grants it.
+  A person signing in from the client tenant whose sign-in matches an active person's work email
+  gets it, sees only their own training, goals, reviews and calendar, and is refused (403) on every
+  route that does not opt in with `{ employee: true }`.
+
+### Employees see their records in KreweConnect ("My Work")
+
+Only admins and hiring managers sign in to KreweWorks. Employees sign in to KreweConnect with their
+own Microsoft account and open **My Work**, which shows their training, goals and reviews from their
+company's portal. The path is:
+
+1. KreweConnect verifies the Entra token and calls `GET|POST|PATCH /api/me/work/{path}` on its own
+   API (`api/src/functions/myWork.ts`, `api/src/lib/kreweworksSelf.ts`). It forwards only to the portal
+   mapped to the caller's **own** tenant in `KREWEWORKS_PORTALS`, and sends only the token's UPN and
+   tenant id. A path allowlist limits what can be asked for.
+2. The portal's `service/self/{path}` route (`functions/self-service.js`) requires the shared service
+   key (`PORTAL_SERVICE_KEY`, equal to KreweConnect's `KREWEWORKS_SERVICE_KEY`), refuses a tenant id
+   that is not the portal's own, and matches the UPN to a current person's work email or UPN. No
+   match answers 404.
+3. It builds the same `employee` caller self-service uses and dispatches, in process, to a route
+   registered with `{ employee: true }` (`lib/registry.js`). The caller travels on a `Symbol` key of
+   the request object, so it cannot be supplied over HTTP. Every other route answers 404 or 403.
+
+This works whether or not `features.selfService` is on; it needs only performance or training.
+
+Calendar entries are generated as `.ics` files, so no Graph calendar permission is needed.
 
 ## Data compatibility with the pilot deployment
 

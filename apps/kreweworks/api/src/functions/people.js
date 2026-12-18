@@ -89,6 +89,7 @@ app.http('people-update', { methods: ['PATCH'], authLevel: 'anonymous', route: '
   const body = await readJson(request);
   for (const k of ['firstName', 'lastName', 'preferredName', 'personalEmail', 'employeeNumber', 'workEmail', 'notes', 'department', 'title', 'managerUpn', 'managerName', 'storeId']) if (body[k] !== undefined) p[k] = String(body[k]).trim().slice(0, 200);
   if (body.mobile !== undefined) p.mobile = people.normMobile(body.mobile);
+  if (body.hireDate !== undefined && (body.hireDate === '' || /^\d{4}-\d{2}-\d{2}$/.test(String(body.hireDate)))) p.hireDate = String(body.hireDate);
   if (body.rehireEligible !== undefined && ['yes', 'no', 'review', ''].includes(body.rehireEligible)) p.rehireEligible = body.rehireEligible;
   if (body.rehireNotes !== undefined) p.rehireNotes = String(body.rehireNotes).slice(0, 2000);
   if (body.status !== undefined && model.PERSON_STATUS[body.status]) p.status = body.status;

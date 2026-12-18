@@ -8,6 +8,7 @@ import "./functions/cdkJobs";
 import "./functions/vendorJobs";
 import "./functions/contracts";
 import "./functions/kreweworks";
+import "./functions/myWork";
 import "./functions/kreweaim";
 import "./functions/krewebenchmark";
 import "./functions/modules";

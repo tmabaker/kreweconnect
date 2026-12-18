@@ -69,6 +69,9 @@ const GovClientDetailPage = lazy(() =>
 const KreweWorksPage = lazy(() =>
   import("./apps/kreweworks/KreweWorksPage").then((m) => ({ default: m.KreweWorksPage }))
 );
+const MyWorkPage = lazy(() =>
+  import("./apps/mywork/MyWorkPage").then((m) => ({ default: m.MyWorkPage }))
+);
 const KreweAimPage = lazy(() =>
   import("./apps/kreweaim/KreweAimPage").then((m) => ({ default: m.KreweAimPage }))
 );
@@ -114,6 +117,7 @@ function App() {
                 <Route path="/kreweconnect/directory" element={<DirectoryPage />} />
                 <Route path="/kreweconnect/directory/:id" element={<EmployeeDetailPage />} />
                 <Route path="/kreweconnect/org-chart" element={<OrgChartPage />} />
+                <Route path="/kreweconnect/my-work" element={<MyWorkPage />} />
                 {/* KreweReview: every client sees it in the menu; reading needs NOIT to
                     provision them (KREWEREVIEW_CLIENT_ACCESS), writing is NOIT only. */}
                 <Route element={<CompactArea><Outlet /></CompactArea>}>

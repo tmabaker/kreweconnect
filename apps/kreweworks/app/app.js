@@ -18,7 +18,7 @@
   function stageLabel(type, stage) { var w = state.cfg && state.cfg.workflow[type]; return (w && w.stages[stage] && w.stages[stage].label) || stage; }
   function stageOwner(type, stage) { var w = state.cfg && state.cfg.workflow[type]; return (w && w.stages[stage] && w.stages[stage].owner) || ''; }
   function statusLabel(s) { return (state.cfg && state.cfg.personStatus[s]) || s; }
-  function can(role) { var r = state.me && state.me.role; if (!r) return false; if (r === 'admin') return true; if (role === 'manager') return ['manager', 'hr'].indexOf(r) >= 0; return r === role; }
+  function can(role) { var r = state.me && state.me.role; if (!r) return false; if (r === 'admin' || role === 'employee') return true; if (role === 'manager') return ['manager', 'hr'].indexOf(r) >= 0; return r === role; }
   function opt(list, selected, labelKey, valueKey) { return list.map(function (x) { var v = valueKey ? x[valueKey] : x, l = labelKey ? x[labelKey] : x; return '<option value="' + esc(v) + '"' + (v === selected ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join(''); }
   function val(id) { var el = document.getElementById(id); return el ? (el.type === 'checkbox' ? el.checked : el.value) : ''; }
   function badgeType(t) { return '<span class="badge ' + t + '">' + ({ hire: 'Hire', change: 'Change', termination: 'Termination' }[t] || t) + '</span>'; }
@@ -40,8 +40,20 @@
     [/^#\/people\/?$/, peopleList], [/^#\/people\/([^/]+)$/, personDetail],
     [/^#\/hire\/new$/, hireNew], [/^#\/change\/new$/, changeNew], [/^#\/terminate\/new$/, terminateNew], [/^#\/admin$/, admin], [/^#\/help\/?$/, helpPage]
   ];
+  // Optional modules (modules.js) register their own routes and person-page panels once the config is loaded.
+  var personPanels = [];
+  function loadModules() {
+    var helpers = { state: state, api: api, esc: esc, fmtDate: fmtDate, fmtWhen: fmtWhen, ago: ago, toast: toast, V: V, val: val, opt: opt, can: can, storeName: storeName, navigate: navigate, bindRowLinks: bindRowLinks, kv: kv, radios: radios, radioVal: radioVal, fileToBase64: fileToBase64, personStatusBadge: personStatusBadge, directoryPicker: directoryPicker, bindDirectoryPicker: bindDirectoryPicker, personPicker: personPicker, bindPersonPicker: bindPersonPicker, main: $main };
+    (window.KW_MODULES || []).forEach(function (m) {
+      var r = m(helpers) || {};
+      (r.routes || []).forEach(function (x) { routes.splice(routes.length - 2, 0, x); });
+      if (r.personPanel) personPanels.push(r.personPanel);
+    });
+  }
   function navigate() {
     var h = location.hash || '#/';
+    // A self-service employee's home is their own work.
+    if (state.me && state.me.role === 'employee' && /^#\/?$/.test(h)) h = '#/my';
     var qi = h.indexOf('?'); var query = {}; if (qi >= 0) { new URLSearchParams(h.slice(qi + 1)).forEach(function (v, k) { query[k] = v; }); h = h.slice(0, qi); }
     document.querySelectorAll('.topnav a').forEach(function (a) { a.classList.toggle('active', h === '#/' ? a.dataset.nav === 'home' : h.indexOf('#/' + a.dataset.nav) === 0); });
     document.getElementById('newMenu').hidden = true;
@@ -74,8 +86,18 @@
       document.getElementById('userName').textContent = me.name || me.upn;
       document.getElementById('userRole').textContent = me.role ? ({ manager: 'Hiring manager', hr: 'Human Resources', it: 'IT support', admin: 'Administrator' }[me.role]) : 'No access';
       if (!me.hasAccess) { location.replace('/no-access.html'); return; }
-      document.querySelectorAll('[data-roles]').forEach(function (a) { a.style.display = a.dataset.roles.split(',').some(can) ? '' : 'none'; });
-      return api('GET', 'config').then(function (cfg) { state.cfg = cfg; applyBranding(cfg); navigate(); });
+      if (me.role === 'employee') document.getElementById('userRole').textContent = 'Employee';
+      return api('GET', 'config').then(function (cfg) {
+        state.cfg = cfg; applyBranding(cfg);
+        var f = cfg.features || {}, emp = me.role === 'employee';
+        // data-roles: who sees a link; data-feature: which module it needs; data-staff: hidden from self-service employees.
+        document.querySelectorAll('[data-roles],[data-feature],[data-staff]').forEach(function (a) {
+          var show = (!a.dataset.roles || a.dataset.roles.split(',').some(can)) && (!a.dataset.feature || a.dataset.feature.split(',').some(function (k) { return f[k]; })) && !(emp && a.dataset.staff !== undefined);
+          a.style.display = show ? '' : 'none';
+        });
+        if (emp) document.querySelector('.newmenu').style.display = 'none';
+        loadModules(); navigate();
+      });
     }).catch(renderError);
     window.addEventListener('hashchange', navigate);
     // Print buttons use data-print rather than an inline onclick, which the site's security policy blocks.
@@ -209,17 +231,18 @@
         (p.rehireEligible === 'no' ? '<div class="alert danger"><strong>HR marked this person as not eligible for rehire.</strong> ' + esc(p.rehireNotes || '') + '</div>' : (p.rehireEligible === 'review' && p.status === 'terminated' ? '<div class="alert warn">Rehire eligibility needs HR review before any new hire request.</div>' : '')) +
         '<div class="row"><div class="col card"><h2>Details</h2><table class="kv">' + [['Preferred name', p.preferredName], ['Work email', p.workEmail], ['Personal email', p.personalEmail], ['Mobile', p.mobile], ['Employee number', p.employeeNumber], ['Direct manager', p.managerName ? p.managerName + ' (' + p.managerUpn + ')' : p.managerUpn], ['Hire date', fmtDate(p.hireDate)], ['Last day', fmtDate(p.lastDay)], can('hr') ? ['Departure type', p.terminationType] : null, can('hr') ? ['Rehire eligible', p.rehireEligible] : null, can('hr') ? ['HR notes', p.notes] : null].filter(function (x) { return x && x[1]; }).map(function (x) { return '<tr><td>' + esc(x[0]) + '</td><td>' + esc(x[1]) + '</td></tr>'; }).join('') + '</table>' + (prev ? '<h3>Previous employment on file</h3><ul>' + prev + '</ul>' : '') + (can('hr') ? '<p class="small" style="margin-top:12px"><a href="#" id="editPerson">Edit details (HR)</a></p>' : '') + '</div>' +
         '<div class="col card"><h2>History</h2>' + (r.requests.length ? '<table class="list"><thead><tr><th>Request</th><th>Stage</th><th>Date</th></tr></thead><tbody>' + r.requests.map(function (q) { return '<tr class="click" data-href="#/requests/' + esc(q.id) + '"><td>' + badgeType(q.type) + ' <span class="dim">' + esc(q.id) + '</span></td><td>' + esc(q.stageLabel) + '</td><td>' + esc(fmtDate(q.startDate || q.lastDay || q.effectiveDate || q.createdAt)) + '</td></tr>'; }).join('') + '</tbody></table>' : '<div class="empty">No requests yet.</div>') + '</div></div>';
+      if (personPanels.length) { var holder = document.createElement('div'); $main.appendChild(holder); personPanels.forEach(function (fn) { var el = document.createElement('div'); holder.appendChild(el); try { fn(p, el); } catch (e) { console.error(e); } }); }
       bindRowLinks();
       var ep = document.getElementById('editPerson'); if (ep) ep.addEventListener('click', function (e) { e.preventDefault(); editPersonForm(p); });
     });
   }
   function editPersonForm(p) {
-    var html = '<div class="card"><h2>Edit ' + esc(p.firstName + ' ' + p.lastName) + '</h2><div class="grid-2">' + [['firstName', 'First name'], ['lastName', 'Last name'], ['preferredName', 'Preferred name'], ['personalEmail', 'Personal email'], ['mobile', 'Mobile'], ['employeeNumber', 'Employee number'], ['workEmail', 'Work email']].map(function (f) { return '<div class="field"><label>' + f[1] + '</label><input type="text" id="e_' + f[0] + '" value="' + esc(p[f[0]] || '') + '"></div>'; }).join('') +
+    var html = '<div class="card"><h2>Edit ' + esc(p.firstName + ' ' + p.lastName) + '</h2><div class="grid-2">' + [['firstName', 'First name'], ['lastName', 'Last name'], ['preferredName', 'Preferred name'], ['personalEmail', 'Personal email'], ['mobile', 'Mobile'], ['employeeNumber', 'Employee number'], ['workEmail', 'Work email'], ['hireDate', 'Hire date', 'date']].map(function (f) { return '<div class="field"><label>' + f[1] + '</label><input type="' + (f[2] || 'text') + '" id="e_' + f[0] + '" value="' + esc(p[f[0]] || '') + '"></div>'; }).join('') +
       '<div class="field"><label>Rehire eligible</label><select id="e_rehireEligible">' + opt([{ v: '', l: 'Not set' }, { v: 'yes', l: 'Yes' }, { v: 'no', l: 'No' }, { v: 'review', l: 'Needs review' }], p.rehireEligible || '', 'l', 'v') + '</select></div></div><div class="field"><label>HR notes (HR only)</label><textarea id="e_notes">' + esc(p.notes || '') + '</textarea></div><div class="field"><label>Rehire notes (HR only)</label><textarea id="e_rehireNotes">' + esc(p.rehireNotes || '') + '</textarea></div><div class="actions"><button class="btn btn-primary" id="saveP">Save</button><button class="btn" id="cancelP">Cancel</button></div></div>';
     var wrap = document.createElement('div'); wrap.innerHTML = html; $main.prepend(wrap);
     document.getElementById('cancelP').addEventListener('click', function () { wrap.remove(); });
     document.getElementById('saveP').addEventListener('click', function () {
-      var body = {}; ['firstName', 'lastName', 'preferredName', 'personalEmail', 'mobile', 'employeeNumber', 'workEmail', 'rehireEligible', 'notes', 'rehireNotes'].forEach(function (k) { body[k] = val('e_' + k); });
+      var body = {}; ['firstName', 'lastName', 'preferredName', 'personalEmail', 'mobile', 'employeeNumber', 'workEmail', 'hireDate', 'rehireEligible', 'notes', 'rehireNotes'].forEach(function (k) { body[k] = val('e_' + k); });
       api('PATCH', 'people/' + p.id, body).then(function () { toast('Saved'); navigate(); }).catch(function (e) { toast(e.message, true); });
     });
   }
@@ -231,7 +254,8 @@
     return pre.then(function (p) {
       var myStores = state.me.stores.indexOf('*') >= 0 ? state.cfg.stores : state.cfg.stores.filter(function (s) { return state.me.stores.indexOf(s.id) >= 0; });
       $main.innerHTML = '<div class="page-head"><div><h1>Hire an employee</h1><p class="muted">This starts the record HR, IT and you will share from application to day one. Nothing here replaces the paperwork in ' + esc(V('hrSystem')) + '; it routes the request and tracks the status.</p></div></div>' +
-        (p ? '<div class="alert warn"><strong>Rehire or reapplication for ' + esc(p.firstName + ' ' + p.lastName) + '</strong> (' + esc(statusLabel(p.status)) + (p.rehireEligible ? ', rehire eligible: ' + esc(p.rehireEligible) : '') + '). The previous history stays on the record.' + (p.rehireEligible === 'no' ? ' <strong>HR has marked this person as not eligible for rehire. Talk to HR before proceeding.</strong>' : '') + '</div>' : '') +
+        (p && p.status === 'applicant' && !(p.previousEmployment || []).length ? '<div class="alert info"><strong>From the applicant pool: ' + esc(p.firstName + ' ' + p.lastName) + '.</strong> Their contact details are filled in. Complete the position and pay to start the hire.</div>' : '') +
+        (p && !(p.status === 'applicant' && !(p.previousEmployment || []).length) ? '<div class="alert warn"><strong>Rehire or reapplication for ' + esc(p.firstName + ' ' + p.lastName) + '</strong> (' + esc(statusLabel(p.status)) + (p.rehireEligible ? ', rehire eligible: ' + esc(p.rehireEligible) : '') + '). The previous history stays on the record.' + (p.rehireEligible === 'no' ? ' <strong>HR has marked this person as not eligible for rehire. Talk to HR before proceeding.</strong>' : '') + '</div>' : '') +
         '<form id="hireForm" class="card"><input type="hidden" id="personId" value="' + esc(p ? p.id : '') + '">' +
         '<fieldset><legend>Candidate</legend><div class="grid-3"><div class="field"><label>First name <span class="req">*</span></label><input type="text" id="firstName" required value="' + esc(p ? p.firstName : '') + '"></div><div class="field"><label>Last name <span class="req">*</span></label><input type="text" id="lastName" required value="' + esc(p ? p.lastName : '') + '"></div><div class="field"><label>Preferred name <span class="opt">(optional)</span></label><input type="text" id="preferredName" value="' + esc(p ? p.preferredName : '') + '"></div><div class="field"><label>Mobile number <span class="req">*</span></label><input type="tel" id="mobile" required placeholder="(225) 555-0100" value="' + esc(p ? p.mobile : '') + '"><div class="hint">The temporary password is delivered by text message, so this is required.</div></div><div class="field"><label>Personal email <span class="opt">(optional)</span></label><input type="email" id="personalEmail" value="' + esc(p ? p.personalEmail : '') + '"></div></div><div id="dupBox"></div></fieldset>' +
         '<fieldset><legend>Position</legend><div class="grid-3"><div class="field"><label>' + esc(V('location')) + ' <span class="req">*</span></label><select id="storeId" required><option value="">Choose…</option>' + opt(myStores, p ? p.storeId : (myStores.length === 1 ? myStores[0].id : ''), 'name', 'id') + '</select></div><div class="field"><label>Department <span class="req">*</span></label><select id="department" required><option value="">Choose…</option>' + opt(state.cfg.departments, p ? p.department : '') + '</select></div><div class="field"><label>Job title <span class="req">*</span></label><select id="title" required><option value="">Choose…</option>' + opt(state.cfg.jobTitles, p ? p.title : '') + '</select></div></div>' + directoryPicker('manager', 'Direct manager', true, 'Who will this employee report to?', null, p ? p.managerName : '', p ? p.managerUpn : '') + '<div id="profileBox"></div><div class="grid-2"><div class="field"><label>Target start date <span class="opt">(if known)</span></label><input type="date" id="targetStartDate"></div><div class="field"><label>Priority</label><select id="priority"><option value="normal">Normal</option><option value="urgent">Urgent (explain in notes)</option></select></div>' + (state.cfg.features && state.cfg.features.confidentialHires ? '<div class="field"><label class="check" style="margin-top:28px"><input type="checkbox" id="confidential"> Confidential hire</label><div class="hint">Only HR, you and the hiring manager see it until it reaches IT.</div></div>' : '') + '</div></fieldset>' +

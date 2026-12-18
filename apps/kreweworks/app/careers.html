@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Careers</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<style>
+  .careers-wrap { max-width: 820px; margin: 0 auto; padding: 20px 16px 60px; }
+  .careers-head { display: flex; align-items: center; gap: 16px; border-bottom: 3px solid var(--accent); padding-bottom: 14px; margin-bottom: 18px; }
+  .careers-head img { height: 52px; max-width: 220px; object-fit: contain; }
+  .careers-head h1 { margin: 0; font-size: 24px; }
+  .posting { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; background: var(--surface); }
+  .posting summary { cursor: pointer; font-weight: 600; }
+  .posting .meta { color: var(--muted); font-size: 13px; font-weight: 400; }
+  .posting .desc { white-space: pre-line; margin-top: 8px; }
+  /* Honeypot: off screen for people, still in the form for bots. */
+  .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  .err-list { background: var(--danger-bg); border: 1px solid #f1b8b3; color: var(--danger); padding: 10px 14px; border-radius: 8px; margin: 12px 0; }
+  .done { text-align: center; padding: 40px 16px; } .done h2 { color: var(--success); }
+  .eeo { color: var(--muted); font-size: 13px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main class="careers-wrap" id="root"><div class="loading">Loading…</div></main>
+<script src="/careers.js"></script>
+</body>
+</html>

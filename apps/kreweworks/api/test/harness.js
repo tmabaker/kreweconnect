@@ -10,11 +10,15 @@ function collect(app, load) {
     const rel = pathname.replace(/^\/api\/?/, '');
     for (const r of registered) {
       if (!r.methods.includes(method)) continue;
-      const parts = r.route.split('/'); const segs = rel.split('/');
+      const parts = r.route.split('/'); let segs = rel.split('/');
+      // A catch-all last segment ({*path}) takes the rest of the path, as in the Functions host.
+      const last = parts[parts.length - 1];
+      if (/^\{\*/.test(last) && segs.length >= parts.length) segs = segs.slice(0, parts.length - 1).concat(segs.slice(parts.length - 1).join('/'));
       if (parts.length !== segs.length) continue;
       const params = {}; let okMatch = true;
       for (let i = 0; i < parts.length; i++) {
-        if (parts[i].startsWith('{')) params[parts[i].slice(1, -1)] = decodeURIComponent(segs[i]);
+        if (parts[i].startsWith('{*')) params[parts[i].slice(2, -1)] = segs[i];
+        else if (parts[i].startsWith('{')) params[parts[i].slice(1, -1)] = decodeURIComponent(segs[i]);
         else if (parts[i] !== segs[i]) { okMatch = false; break; }
       }
       if (okMatch) return { route: r, params };
