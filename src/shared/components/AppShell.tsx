@@ -182,6 +182,8 @@ const navItems = [
   { path: "/kreweconnect", label: "Dashboard", icon: <Home24Regular />, section: null, mspOnly: true },
   // KreweAIM first: a personal page every user can open (each sees only their own status).
   { path: "/kreweaim", label: "AI Mastery", icon: <FleurIcon />, section: "KreweAIM", module: "kreweaim" },
+  // KreweBenchmark: shown to everyone; opens for clients NOIT has invited.
+  { path: "/krewebenchmark", label: "True Cost", icon: <BenchmarkIcon />, section: "KreweBenchmark", module: "krewebenchmark" },
   { path: "/kreweconnect/directory", label: "Directory", icon: <People24Regular />, section: "KreweConnect" },
   { path: "/kreweconnect/org-chart", label: "Org Chart", icon: <Organization24Regular />, section: null, indent: true },
   { path: "/krewereview", label: "Dashboard", icon: <Gavel24Regular />, section: "KreweReview", module: "krewereview" },
@@ -194,8 +196,6 @@ const navItems = [
   { path: "/krewegovernance/clients", label: "Our Policies", icon: <ShieldTask24Regular />, section: "KreweGovernance", clientOnly: true, module: "krewegovernance" },
   // KreweWorks: each client's portal is its own site; clients see only theirs.
   { path: "/kreweworks", label: "Employee Portal", icon: <PeopleTeam24Regular />, section: "KreweWorks", module: "kreweworks" },
-  // KreweBenchmark: shown to everyone; opens for clients NOIT has invited.
-  { path: "/krewebenchmark", label: "True Cost", icon: <BenchmarkIcon />, section: "KreweBenchmark", module: "krewebenchmark" },
   { path: "/settings", label: "Settings", icon: <Settings24Regular />, section: null, mspOnly: true },
 ];
 
@@ -279,7 +279,7 @@ export function AppShell() {
               NOIT Client Tools
             </Text>
             <Text size={200} style={{ display: "block", marginTop: "-2px" }}>
-              KreweAIM · KreweConnect · KreweReview · KreweWorks · KreweBenchmark
+              KreweAIM · KreweBenchmark · KreweConnect · KreweReview · KreweWorks
             </Text>
           </div>}
         </div>
