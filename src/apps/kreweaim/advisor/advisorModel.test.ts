@@ -121,6 +121,18 @@ describe("KreweAIM Advisor", () => {
     expect(text).toMatch(/Start here: Microsoft 365 Copilot Chat or Microsoft 365 Copilot/);
   });
 
+  it("steers setup and connections to NOIT for every set of answers", () => {
+    for (const a of [base, {}, { ...base, support: "inhouse" as const }, { ...base, microsoft: "none" as const }]) {
+      const setup = recommend(a).setup.points.join(" ");
+      expect(setup).toMatch(/Let NOIT Group create your business AI accounts/);
+      expect(setup).toMatch(/Do not connect AI to Microsoft 365/);
+      expect(setup).toMatch(/Never paste a password, API key/);
+    }
+    expect(recommend({ ...base, support: "self" }).setup.points.join(" ")).toMatch(/nobody in particular/);
+    expect(recommend(base).setup.points.join(" ")).toMatch(/files shared too widely/);
+    expect(recommend({ ...base, microsoft: "google" }).setup.points.join(" ")).toMatch(/Dots in ChatGPT and Duet in Claude/);
+  });
+
   it("keeps every score between 0 and 100", () => {
     for (const s of recommend({}).scored) {
       expect(s.score).toBeGreaterThanOrEqual(0);
@@ -134,10 +146,14 @@ describe("KreweAIM Advisor", () => {
       ...Object.values(OPTIONS).flatMap((o) => [o.summary, o.businessPlans, o.personalPlans ?? ""]),
       ...Object.values(ROLE_IDEAS).flat(),
     ];
-    const sample: Answers[] = [base, { ...base, data: "regulated", personal: "yes" }, { ...base, scope: "me", data: "public", personal: "unsure" }];
+    const sample: Answers[] = [
+      base,
+      { ...base, data: "regulated", personal: "yes", support: "self" },
+      { ...base, scope: "me", data: "public", personal: "unsure", support: "inhouse", microsoft: "google" },
+    ];
     for (const a of sample) {
       const r = recommend(a);
-      copy.push(r.plan.headline, ...r.plan.points, ...r.path.map((s) => s.note), ...r.scored.flatMap((s) => [...s.reasons, ...s.cautions]));
+      copy.push(r.plan.headline, ...r.plan.points, r.setup.headline, ...r.setup.points, ...r.path.map((s) => s.note), ...r.scored.flatMap((s) => [...s.reasons, ...s.cautions]));
     }
     for (const text of copy.filter(Boolean)) {
       expect(text, text).not.toMatch(/\s[-\u2013\u2014]\s|\u2014|\u2013/);

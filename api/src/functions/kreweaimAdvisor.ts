@@ -32,6 +32,8 @@ import {
   publicSession,
   readOwnSession,
   readSession,
+  screenMessage,
+  secretWarning,
   updateOwnSession,
   type SessionOwner,
 } from "../lib/kreweaimAdvisor";
@@ -116,6 +118,17 @@ app.http("kreweaimAdvisorAsk", {
     const { session } = await readOwnSession(owner(caller), id);
     if (session.thread.filter((t) => t.from === "you").length >= MAX_ADVISOR_TURNS) {
       throw new BadRequestError("This session has reached its question limit. Start over for a fresh one, or send your summary to NOIT Group.");
+    }
+    // Passwords, keys and codes never reach the model or the saved log.
+    const screened = screenMessage(message);
+    if (screened.kinds.length) {
+      const saved = await updateOwnSession(owner(caller), id, (s) => {
+        const now = new Date().toISOString();
+        s.thread.push({ from: "you", text: screened.text, at: now });
+        s.thread.push({ from: "advisor", text: secretWarning(screened.kinds), at: now, model: "secret-guard" });
+        s.events.push({ at: now, type: "secret_blocked", detail: screened.kinds.join(", ") });
+      });
+      return { status: 200, headers: noStore, jsonBody: { ...publicSession(saved), blocked: screened.kinds } };
     }
     let reply: { text: string; model: string };
     try {

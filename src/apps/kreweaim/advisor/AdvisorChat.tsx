@@ -3,6 +3,7 @@ import { makeStyles, tokens, Text, Title3, Button, Textarea, Spinner, MessageBar
 import { Send24Regular, ThumbLike20Regular, ThumbLike20Filled, ThumbDislike20Regular, ThumbDislike20Filled } from "@fluentui/react-icons";
 import { isDemoMode } from "../../../shared/auth/demoMode";
 import type { AdvisorActivity } from "./useAdvisorActivity";
+import { describeSecrets, findSecrets, redactSecrets } from "./secretGuard";
 
 const useStyles = makeStyles({
   box: { display: "flex", flexDirection: "column", gap: "10px" },
@@ -76,11 +77,14 @@ export function AdvisorChat({ activity, title = "Ask the advisor" }: { activity:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const thread = activity.session?.thread ?? [];
+  const secrets = findSecrets(message);
   const turnsLeft = activity.session?.turnsLeft ?? 0;
 
   const send = async (text: string) => {
     const question = text.trim();
     if (!question) return;
+    // The server checks again and never passes a secret on; this stops it leaving the page at all.
+    if (findSecrets(question).length) return;
     setBusy(true);
     setError(null);
     try {
@@ -102,7 +106,7 @@ export function AdvisorChat({ activity, title = "Ask the advisor" }: { activity:
       <Title3>{title}</Title3>
       <Text className={styles.muted}>
         Type any question about choosing or using AI for your work. Answers follow NOIT Group's guidance and what you
-        told us above.
+        told us above. Never type a password, key, code or customer record here.
       </Text>
       {isDemoMode ? (
         <Text className={styles.muted}>Typed questions work when you are signed in.</Text>
@@ -156,6 +160,17 @@ export function AdvisorChat({ activity, title = "Ask the advisor" }: { activity:
           )}
           {turnsLeft > 0 ? (
             <>
+              {secrets.length > 0 && (
+                <MessageBar intent="warning">
+                  <MessageBarBody>
+                    This looks like it includes {describeSecrets(secrets)}. Take it out before you ask: never share
+                    passwords, keys or codes with any AI chat. If it is real, change it today.{" "}
+                    <Button size="small" appearance="transparent" onClick={() => setMessage(redactSecrets(message).text)}>
+                      Remove it for me
+                    </Button>
+                  </MessageBarBody>
+                </MessageBar>
+              )}
               <Textarea
                 value={message}
                 maxLength={1000}
@@ -167,7 +182,7 @@ export function AdvisorChat({ activity, title = "Ask the advisor" }: { activity:
                 }}
               />
               <div className={styles.row}>
-                <Button appearance="primary" icon={<Send24Regular />} disabled={busy || !message.trim()} onClick={() => void send(message)}>
+                <Button appearance="primary" icon={<Send24Regular />} disabled={busy || !message.trim() || secrets.length > 0} onClick={() => void send(message)}>
                   Ask
                 </Button>
                 <Text size={200} className={styles.muted} style={{ display: "inline" }}>

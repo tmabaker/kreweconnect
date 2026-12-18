@@ -398,6 +398,18 @@ export function AiAdvisorPage() {
         </div>
       </Card>
 
+      <Card>
+        <div className={styles.section}>
+          <Title3>Set it up safely</Title3>
+          <Text weight="semibold">{result.setup.headline}</Text>
+          <ul className={styles.list}>
+            {result.setup.points.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </div>
+      </Card>
+
       {result.roleIdeas.length > 0 && (
         <Card>
           <div className={styles.section}>

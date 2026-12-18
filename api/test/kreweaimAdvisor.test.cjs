@@ -224,3 +224,39 @@ test("sending to NOIT and starting over are recorded", async () => {
   assert.equal(full.session.result, null);
   assert.deepEqual(full.session.answers, {});
 });
+
+test("a password or key in a question never reaches the model or the saved log", async () => {
+  const key = ["AKIA", "IOSFODNN7", "EXAMPLE"].join("");
+  const before = asked.length;
+  const r = await call(`${S}/{sessionId}/ask`, {
+    params: one(patSession),
+    body: { message: `Can Claude read our S3 bucket with ${key} and password: Bayou#2026?` },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(asked.length, before, "the model was not called");
+  assert.deepEqual(r.body.blocked, ["access_key", "password"]);
+  const [you, reply] = r.body.thread.slice(-2);
+  assert.equal(you.text, "Can Claude read our S3 bucket with [removed] and password: [removed]?");
+  assert.match(reply.text, /change it today/);
+  assert.match(reply.text, /NOIT Group connects it the safe way/);
+
+  const stored = JSON.stringify((await advisor.readSession(ACME, patSession)).session);
+  assert.doesNotMatch(stored, new RegExp(key));
+  assert.doesNotMatch(stored, /Bayou#2026/);
+  const full = await advisor.readSession(ACME, patSession);
+  assert.equal(full.session.events.at(-1).type, "secret_blocked");
+  assert.equal(full.session.events.at(-1).detail, "access_key, password");
+});
+
+test("a rating note is cleaned of passwords before it is saved", async () => {
+  const r = await call(`${S}/{sessionId}/rate`, { params: one(patSession), body: { helped: true, note: "fine. my pwd: Saints!2026" } });
+  assert.equal(r.body.rating.note, "fine. my pwd: [removed]");
+});
+
+test("the advisor is told NOIT sets up accounts and connections, and the warning follows the writing rules", async () => {
+  assert.match(advisor.ADVISOR_GUIDANCE, /NOIT Group sets up business AI accounts and every connection to company systems/);
+  assert.match(advisor.ADVISOR_GUIDANCE, /Do not give step by step instructions for creating a business AI account/);
+  const warning = advisor.secretWarning(["password", "token"]);
+  assert.doesNotMatch(warning, /\s[-\u2013\u2014]\s|\u2014|\u2013/);
+  for (const sentence of warning.split(/(?<=[.!?])\s+/)) assert.doesNotMatch(sentence, /^(\*\*)?(And|But|Or|So|Yet|Nor|For)\b/);
+});

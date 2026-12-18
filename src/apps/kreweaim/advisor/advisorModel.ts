@@ -471,11 +471,17 @@ export interface PlanAdvice {
   points: string[];
 }
 
+export interface SetupAdvice {
+  headline: string;
+  points: string[];
+}
+
 export interface Recommendation {
   complete: boolean;
   scored: Scored[];
   path: PathStep[];
   plan: PlanAdvice;
+  setup: SetupAdvice;
   roleIdeas: string[];
 }
 
@@ -562,6 +568,36 @@ function planAdvice(a: Answers): PlanAdvice {
   return { verdict: "business", headline: "Use a business plan for any business information.", points };
 }
 
+/**
+ * Why NOIT sets AI up, not the person on their own (Tammy, 2026-12-18): a self
+ * made business account easily misses security settings, people connect AI to
+ * Microsoft 365 and business systems with far more access than intended, and
+ * passwords and keys end up pasted into chats.
+ */
+function setupAdvice(a: Answers, path: PathStep[]): SetupAdvice {
+  const shown = new Set(path.flatMap((p) => p.options));
+  const points: string[] = [
+    "Let NOIT Group create your business AI accounts. A workspace set up on your own easily misses the settings that protect you: sign in with your Microsoft accounts and multifactor sign in, data retention and training controls, who is an administrator, and which connectors and agents are allowed.",
+    "Do not connect AI to Microsoft 365, email, shared drives or business systems on your own. A connection gives the AI everything that account can reach, which is usually far more than anyone intended. NOIT Group connects it with its own account and only the access it needs.",
+    "Never paste a password, API key, access code or customer record into any AI chat, this one included. If you already did, change that password or key today.",
+  ];
+  if (shown.has("m365_copilot") || (a.microsoft === "m365" && shown.has("copilot_chat"))) {
+    points.push("Copilot answers from every file and mailbox a person can open. Before Microsoft 365 Copilot licenses go out, NOIT Group checks for files shared too widely so Copilot does not surface them.");
+  }
+  if (shown.has("chatgpt") || shown.has("claude")) {
+    points.push("Dots in ChatGPT and Duet in Claude can act for a person in other apps. Have them turned on only for the people who need them, after the workspace is set up.");
+  }
+  if (a.support === "self") {
+    points.push("You said nobody in particular would run it. That is exactly when a managed setup pays off: NOIT Group sets it up once and keeps it right as the products change.");
+  } else if (a.support === "inhouse") {
+    points.push("Your own IT team can run it day to day. NOIT Group can still review the setup and the connections before people start using it.");
+  }
+  if (a.personal === "yes" || a.personal === "unsure") {
+    points.push("Accounts people made on their own, personal or business, should be reviewed and moved under company control.");
+  }
+  return { headline: "Have NOIT Group set it up and connect it.", points };
+}
+
 /** The ladder: where to start, what to add, and where to grow, built from the scores. */
 function buildPath(a: Answers, byKey: Record<OptionKey, Scored>): PathStep[] {
   const fits = (k: OptionKey, at: Fit[]) => at.includes(byKey[k].fit);
@@ -616,11 +652,13 @@ export function recommend(a: Answers): Recommendation {
   const keys = Object.keys(OPTIONS) as OptionKey[];
   const scored = keys.map((k) => scoreOption(k, a));
   const byKey = Object.fromEntries(scored.map((s) => [s.key, s])) as Record<OptionKey, Scored>;
+  const path = buildPath(a, byKey);
   return {
     complete: missingQuestions(a).length === 0,
     scored: [...scored].sort((x, y) => y.score - x.score),
-    path: buildPath(a, byKey),
+    path,
     plan: planAdvice(a),
+    setup: setupAdvice(a, path),
     roleIdeas: a.role ? ROLE_IDEAS[a.role] : [],
   };
 }
@@ -640,6 +678,7 @@ export function summaryText(a: Answers, r: Recommendation): string {
     `Wants help with: ${label("tasks")}.`,
     ...r.path.map((s) => `${s.label}: ${s.options.map((k) => OPTIONS[k].name).join(" or ")}.`),
     `Plan: ${r.plan.headline}`,
+    `Setup: ${r.setup.headline}`,
   ];
   return lines.join("\n").slice(0, 1000);
 }

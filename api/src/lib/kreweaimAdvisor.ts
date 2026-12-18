@@ -18,6 +18,7 @@ import { RestError } from "@azure/storage-blob";
 import { BadRequestError, ConflictError, NotFoundError } from "./http";
 import { callClaudeWithModel, tidy } from "./kreweaimCoach";
 import { container, read } from "./kreweaimLearner";
+import { describeSecrets, redactSecrets, type SecretKind } from "./secretGuard";
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_RE = /^\d{8}T\d{6}Z-[0-9a-f]{12}$/;
@@ -48,7 +49,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 
 export interface AdvisorEvent {
   at: string;
-  type: EventType | "asked" | "rated";
+  type: EventType | "asked" | "rated" | "secret_blocked";
   detail?: string;
 }
 
@@ -216,7 +217,26 @@ export function cleanEvents(raw: unknown): Array<{ type: EventType; detail?: str
   });
 }
 
-export const cleanNote = (v: unknown): string | null => clip(v, MAX_NOTE) || null;
+/** A rating note, with any password or key taken out before it is saved. */
+export const cleanNote = (v: unknown): string | null => redactSecrets(clip(v, MAX_NOTE)).text || null;
+
+/**
+ * A typed question checked for passwords, keys, codes and personal identifiers.
+ * When it holds one, only the cleaned text is ever saved, and it never goes to
+ * the AI model: the advisor answers with the fixed warning below instead.
+ */
+export function screenMessage(message: string): { text: string; kinds: SecretKind[] } {
+  return redactSecrets(message);
+}
+
+export function secretWarning(kinds: SecretKind[]): string {
+  return [
+    `Your message looked like it held ${describeSecrets(kinds)}, so I removed it. Nothing you typed was sent to the AI, and only the cleaned version is saved.`,
+    "**Treat it as exposed and change it today.** Anything typed into a web page can be seen by more people than you expect.",
+    "Never put passwords, keys, codes or personal details into any AI chat, including this one. When an AI tool needs access to a system, NOIT Group connects it the safe way, with its own account and only the access it needs.",
+    "Ask your question again without it and I am glad to help.",
+  ].join("\n\n");
+}
 
 // ─── What the person sees ────────────────────────────────────────
 
@@ -254,7 +274,12 @@ export const ADVISOR_GUIDANCE = [
   "- Do not quote prices or seat minimums. They change often; tell them NOIT Group will confirm current details.",
   "- Product facts here are current as of December 2026. Prefer them over your own memory. If you are not sure a product does something, say so and suggest asking NOIT Group rather than guessing.",
   "- Stay on choosing, adopting and learning AI for work. For anything else, say briefly that you are here for AI decisions and offer to help with one.",
-  "- If they share a password, a client confidential detail or personal data, do not repeat it, and remind them not to share it here.",
+  "- Never ask for a password, key, code or login, and if they share one, client confidential details or personal data, do not repeat it. Tell them to change any password or key they shared, and never to share one with any AI chat.",
+  "",
+  "Setting it up safely. NOIT's rule is that NOIT Group sets up business AI accounts and every connection to company systems:",
+  "- Do not give step by step instructions for creating a business AI account or workspace, changing its admin or security settings, connecting AI to Microsoft 365, email, SharePoint or OneDrive, file shares, line of business software or any other company system, creating API keys, or installing an agent runtime. Explain why instead: a self made account easily misses settings such as Microsoft single sign on and multifactor sign in, data retention and training controls, which connectors and agents are allowed, and who is an administrator. A connection gives the AI everything that account can reach, often more than anyone intended.",
+  "- You may explain what the settings and options are for, what to ask for, and what good looks like, then say NOIT Group sets it up and connects it safely.",
+  "- If they already set one up on their own, do not scold. Suggest NOIT Group review it, and that they hold off on connecting it to company systems until then.",
   "- When it helps, mention that once their company chooses, KreweAIM coaches each person on their own tools, and that NOIT Group can walk them through a decision.",
   "",
   "How you write: warm, plain and confident, like a trusted local advisor. Under 180 words. Short paragraphs or '- ' bullets, **bold** sparingly. End with one concrete next step.",
