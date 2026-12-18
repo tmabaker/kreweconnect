@@ -1,0 +1,646 @@
+/**
+ * KreweAIM Advisor: "what kind of AI is right for us?"
+ *
+ * A short questionnaire and a transparent, deterministic scoring model. It runs
+ * entirely in the browser: no model call, nothing stored, nothing sent unless
+ * the person chooses to send their summary to NOIT.
+ *
+ * NOIT's general guidance (Tammy, 2026-12-18) shapes the path, never a single
+ * forced answer: Microsoft Copilot is usually the right first step for a
+ * company already on Microsoft 365; ChatGPT and Claude are strong second
+ * options; custom AI agents on open source runtimes, connected to several AI
+ * providers and to private models on hardware the client owns, are best in
+ * class. Every option is scored from the answers and shown with its reasons,
+ * so a person can see why something fits and why something does not yet.
+ *
+ * Copy here follows NOIT's writing rules: no dash used as punctuation in prose,
+ * and no sentence opens with And, But, Or, So, Yet, Nor or For.
+ */
+
+// ─── Questions ──────────────────────────────────────────────────────
+
+export type Scope = "me" | "team" | "company";
+export type Microsoft = "m365" | "google" | "other" | "none";
+export type DataLevel = "public" | "internal" | "confidential" | "regulated";
+export type WorkPlace = "email" | "office" | "files" | "lob" | "web" | "code";
+export type Task = "communicate" | "write" | "analyze" | "research" | "create" | "build" | "automate";
+export type Role =
+  | "owner"
+  | "sales"
+  | "finance"
+  | "operations"
+  | "admin"
+  | "service"
+  | "legal"
+  | "marketing"
+  | "it"
+  | "field";
+export type Experience = "new" | "tried" | "weekly" | "power";
+export type Invest = "none" | "seat" | "project";
+export type Support = "self" | "partner" | "inhouse";
+export type PersonalUse = "yes" | "no" | "unsure";
+
+export interface Answers {
+  scope?: Scope;
+  microsoft?: Microsoft;
+  data?: DataLevel;
+  work?: WorkPlace[];
+  tasks?: Task[];
+  role?: Role;
+  experience?: Experience;
+  invest?: Invest;
+  support?: Support;
+  personal?: PersonalUse;
+}
+
+export type QuestionId = keyof Answers;
+
+export interface Choice<V extends string = string> {
+  value: V;
+  label: string;
+  hint?: string;
+}
+
+export interface Question {
+  id: QuestionId;
+  prompt: string;
+  help?: string;
+  multi: boolean;
+  choices: Choice[];
+}
+
+export const QUESTIONS: Question[] = [
+  {
+    id: "scope",
+    prompt: "Who are you choosing AI for?",
+    multi: false,
+    choices: [
+      { value: "me", label: "Just me", hint: "My own work" },
+      { value: "team", label: "My team or department" },
+      { value: "company", label: "Our whole company" },
+    ],
+  },
+  {
+    id: "microsoft",
+    prompt: "Where do your email, calendar and files live today?",
+    multi: false,
+    choices: [
+      { value: "m365", label: "Microsoft 365", hint: "Outlook, Teams, SharePoint, OneDrive" },
+      { value: "google", label: "Google Workspace", hint: "Gmail, Google Drive" },
+      { value: "other", label: "Something else" },
+      { value: "none", label: "No shared company system yet" },
+    ],
+  },
+  {
+    id: "data",
+    prompt: "What is the most sensitive information you would want AI to help with?",
+    help: "Think about the real work, not the safest example.",
+    multi: false,
+    choices: [
+      { value: "public", label: "Public information only", hint: "Marketing copy, research on public topics" },
+      { value: "internal", label: "Everyday company information", hint: "Internal email, schedules, procedures" },
+      { value: "confidential", label: "Client or financial information", hint: "Contracts, pricing, customer records" },
+      { value: "regulated", label: "Regulated or privileged information", hint: "Health, legal privilege, government controlled data, card data" },
+    ],
+  },
+  {
+    id: "work",
+    prompt: "Where does most of the work happen?",
+    help: "Pick every one that applies.",
+    multi: true,
+    choices: [
+      { value: "email", label: "Email, meetings and chat" },
+      { value: "office", label: "Word, Excel and PowerPoint" },
+      { value: "files", label: "Shared files and folders" },
+      { value: "lob", label: "Business systems", hint: "CRM, accounting, scheduling, a dealer or practice system" },
+      { value: "web", label: "The web", hint: "Research, portals, vendor sites" },
+      { value: "code", label: "Code, scripts or data tools" },
+    ],
+  },
+  {
+    id: "tasks",
+    prompt: "What do you most want AI to take off your plate?",
+    help: "Pick every one that applies.",
+    multi: true,
+    choices: [
+      { value: "communicate", label: "Email, meeting notes and follow ups" },
+      { value: "write", label: "Writing and editing longer documents", hint: "Proposals, policies, reports" },
+      { value: "analyze", label: "Working with numbers and spreadsheets" },
+      { value: "research", label: "Research and summarizing" },
+      { value: "create", label: "Images, voice and presentations" },
+      { value: "build", label: "Writing code or building small tools" },
+      { value: "automate", label: "Running whole processes on its own", hint: "Work that crosses several systems, on a schedule or on a trigger" },
+    ],
+  },
+  {
+    id: "role",
+    prompt: "Which best describes your role?",
+    multi: false,
+    choices: [
+      { value: "owner", label: "Owner or executive" },
+      { value: "sales", label: "Sales" },
+      { value: "finance", label: "Finance or accounting" },
+      { value: "operations", label: "Operations or project management" },
+      { value: "admin", label: "Office administration or HR" },
+      { value: "service", label: "Customer service or support" },
+      { value: "legal", label: "Legal, title or compliance" },
+      { value: "marketing", label: "Marketing" },
+      { value: "it", label: "IT or technical" },
+      { value: "field", label: "Field, shop or service work" },
+    ],
+  },
+  {
+    id: "experience",
+    prompt: "How much have you used AI so far?",
+    multi: false,
+    choices: [
+      { value: "new", label: "Not at all yet" },
+      { value: "tried", label: "I have tried a free chat tool" },
+      { value: "weekly", label: "I use it most weeks" },
+      { value: "power", label: "It is part of how I work every day" },
+    ],
+  },
+  {
+    id: "invest",
+    prompt: "What are you ready to invest right now?",
+    multi: false,
+    choices: [
+      { value: "none", label: "Nothing new yet", hint: "Start with what we already pay for" },
+      { value: "seat", label: "A subscription per person", hint: "Some or all of the people involved" },
+      { value: "project", label: "A project", hint: "A solution built and run for our business" },
+    ],
+  },
+  {
+    id: "support",
+    prompt: "Who would set it up and keep it running?",
+    multi: false,
+    choices: [
+      { value: "self", label: "Nobody in particular", hint: "It needs to just work" },
+      { value: "partner", label: "Our IT partner" },
+      { value: "inhouse", label: "Our own IT or developers" },
+    ],
+  },
+  {
+    id: "personal",
+    prompt: "Are people using personal AI accounts for work today?",
+    multi: false,
+    choices: [
+      { value: "yes", label: "Yes" },
+      { value: "no", label: "No" },
+      { value: "unsure", label: "Not sure" },
+    ],
+  },
+];
+
+// ─── Options ────────────────────────────────────────────────────────
+
+export type OptionKey = "copilot_chat" | "m365_copilot" | "chatgpt" | "claude" | "custom_agents" | "private_models";
+export type Tier = "first" | "second" | "best";
+
+export interface Resource {
+  label: string;
+  url: string;
+}
+
+export interface OptionInfo {
+  key: OptionKey;
+  name: string;
+  vendor: string;
+  tier: Tier;
+  summary: string;
+  personalPlans: string | null;
+  businessPlans: string;
+  resources: Resource[];
+}
+
+/**
+ * Open source agent runtimes and the AI providers they can route to. Kept as
+ * data so the list can change without touching the scoring.
+ */
+export const AGENT_RUNTIMES = ["OpenClaw", "Hermes Agent", "NeuroClaw"];
+export const AGENT_PROVIDERS = [
+  "OpenAI (ChatGPT and Codex)",
+  "Anthropic (Claude)",
+  "xAI (Grok)",
+  "Meta (Muse)",
+  "Dots",
+  "private models on your own hardware",
+];
+
+export const OPTIONS: Record<OptionKey, OptionInfo> = {
+  copilot_chat: {
+    key: "copilot_chat",
+    name: "Microsoft 365 Copilot Chat",
+    vendor: "Microsoft",
+    tier: "first",
+    summary:
+      "Secure AI chat that comes with a Microsoft 365 work account. It answers questions, drafts and summarizes, and works with files you give it, inside the protection of your company's Microsoft tenant.",
+    personalPlans: null,
+    businessPlans: "Included with Microsoft 365 work accounts. Sign in with your work account, not a personal one.",
+    resources: [
+      { label: "Microsoft Copilot Prompt Gallery", url: "https://copilot.cloud.microsoft/prompts" },
+      { label: "Copilot documentation on Microsoft Learn", url: "https://learn.microsoft.com/copilot/overview" },
+    ],
+  },
+  m365_copilot: {
+    key: "m365_copilot",
+    name: "Microsoft 365 Copilot",
+    vendor: "Microsoft",
+    tier: "first",
+    summary:
+      "The paid Copilot license. It works inside Outlook, Teams, Word, Excel and PowerPoint, and it can draw on the email, meetings, chats and files each person already has access to.",
+    personalPlans: null,
+    businessPlans: "A per person add on to a qualifying Microsoft 365 business plan.",
+    resources: [
+      { label: "Microsoft Copilot adoption kit", url: "https://adoption.microsoft.com/copilot/" },
+      { label: "Microsoft Copilot Prompt Gallery", url: "https://copilot.cloud.microsoft/prompts" },
+      { label: "Microsoft 365 Copilot on Microsoft Learn", url: "https://learn.microsoft.com/copilot/microsoft-365/" },
+      { label: "Copilot training paths", url: "https://learn.microsoft.com/training/browse/?terms=copilot" },
+    ],
+  },
+  chatgpt: {
+    key: "chatgpt",
+    name: "ChatGPT",
+    vendor: "OpenAI",
+    tier: "second",
+    summary:
+      "A broad, flexible assistant. Strong at research, everyday writing, data analysis, images and voice, with Codex for software work. Works the same whatever email system you use.",
+    personalPlans: "Plus or Pro, for one person's own learning and personal projects.",
+    businessPlans: "ChatGPT Business for teams, or ChatGPT Enterprise for larger organizations.",
+    resources: [
+      { label: "OpenAI Academy", url: "https://academy.openai.com/" },
+      { label: "ChatGPT help center", url: "https://help.openai.com/" },
+      { label: "Codex", url: "https://openai.com/codex/" },
+    ],
+  },
+  claude: {
+    key: "claude",
+    name: "Claude",
+    vendor: "Anthropic",
+    tier: "second",
+    summary:
+      "A careful, thorough assistant. Strong at long documents, writing in your own voice, analysis that shows its reasoning, and code through Claude Code. Works the same whatever email system you use.",
+    personalPlans: "Pro or Max, for one person's own learning and personal projects.",
+    businessPlans: "Claude Team for teams, or Claude Enterprise for larger organizations.",
+    resources: [
+      { label: "Anthropic Academy", url: "https://www.anthropic.com/learn" },
+      { label: "Claude help center", url: "https://support.claude.com/" },
+    ],
+  },
+  custom_agents: {
+    key: "custom_agents",
+    name: "Custom AI agents",
+    vendor: "Built on open source",
+    tier: "best",
+    summary: `Agents built for your business on open source runtimes such as ${AGENT_RUNTIMES.join(", ")}. They connect to your business systems, run work end to end, and can use whichever AI fits each job: ${AGENT_PROVIDERS.join(", ")}. You own the agent and decide where your data goes.`,
+    personalPlans: null,
+    businessPlans: "Built, secured and run as a project with your IT partner. AI usage is billed by what the agents actually use.",
+    resources: [
+      { label: "OpenClaw", url: "https://openclaw.ai/" },
+      { label: "Hermes Agent documentation", url: "https://hermes-agent.nousresearch.com/docs" },
+    ],
+  },
+  private_models: {
+    key: "private_models",
+    name: "Private AI on your own hardware",
+    vendor: "Open source models",
+    tier: "best",
+    summary:
+      "Open source AI models running on hardware your company owns. Nothing leaves your building, which makes this the most secure way to use AI with your most sensitive information. Usually paired with custom agents.",
+    personalPlans: null,
+    businessPlans: "A hardware and setup project with your IT partner. No per person subscription.",
+    resources: [
+      { label: "Ollama", url: "https://ollama.com/" },
+      { label: "LM Studio", url: "https://lmstudio.ai/" },
+    ],
+  },
+};
+
+// ─── Scoring ────────────────────────────────────────────────────────
+
+export type Fit = "strong" | "good" | "later" | "not_now";
+
+export const FIT_LABELS: Record<Fit, string> = {
+  strong: "Strong fit",
+  good: "Good fit",
+  later: "Worth a look later",
+  not_now: "Not a fit right now",
+};
+
+export interface Scored {
+  key: OptionKey;
+  score: number;
+  fit: Fit;
+  reasons: string[];
+  cautions: string[];
+}
+
+function fitFor(score: number): Fit {
+  if (score >= 70) return "strong";
+  if (score >= 45) return "good";
+  if (score >= 25) return "later";
+  return "not_now";
+}
+
+const has = <T extends string>(list: T[] | undefined, value: T) => !!list?.includes(value);
+
+/** One option's score, with the reasons behind it in plain sentences. */
+function scoreOption(key: OptionKey, a: Answers): Scored {
+  let score = 0;
+  const reasons: string[] = [];
+  const cautions: string[] = [];
+  const add = (points: number, reason?: string) => {
+    score += points;
+    if (reason) reasons.push(reason);
+  };
+  const m365 = a.microsoft === "m365";
+  const sensitive = a.data === "confidential" || a.data === "regulated";
+
+  switch (key) {
+    case "copilot_chat": {
+      if (!m365) {
+        add(5);
+        cautions.push("Needs Microsoft 365 work accounts.");
+        break;
+      }
+      add(45, "You already have it with your Microsoft 365 work accounts, so there is nothing new to buy.");
+      add(10, "It keeps prompts and answers inside your company's Microsoft tenant.");
+      if (a.experience === "new" || a.experience === "tried") add(15, "It is the easiest place to build the habit.");
+      if (a.invest === "none") add(15, "It fits a start with no new spend.");
+      if (has(a.tasks, "automate")) cautions.push("Chat alone will not run processes for you.");
+      break;
+    }
+    case "m365_copilot": {
+      if (!m365) {
+        cautions.push("Needs Microsoft 365.");
+        break;
+      }
+      add(25, "Your mail, meetings and files already live in Microsoft 365.");
+      const officeWork = (["email", "office", "files"] as WorkPlace[]).filter((w) => has(a.work, w)).length;
+      if (officeWork) add(Math.min(35, officeWork * 12), "Much of your work happens in Outlook, Teams and Office, where this license works directly.");
+      if (has(a.tasks, "communicate")) add(10, "Meeting recaps and email follow ups are among its strongest uses.");
+      if (has(a.tasks, "analyze") && has(a.work, "office")) add(5);
+      if (a.invest === "seat" || a.invest === "project") add(15, "You are ready for a per person license.");
+      if (a.invest === "none") {
+        add(-20);
+        cautions.push("It is a paid license per person. Start with Copilot Chat and add licenses for the people who will use them most.");
+      }
+      if (sensitive) cautions.push("Copilot can see whatever each person can open. Tighten file sharing and permissions before rollout.");
+      break;
+    }
+    case "chatgpt":
+    case "claude": {
+      add(30);
+      const isClaude = key === "claude";
+      if (isClaude) {
+        if (has(a.tasks, "write")) add(15, "Long documents and writing in your own voice are a particular strength.");
+        if (has(a.tasks, "analyze")) add(8, "It explains its analysis step by step.");
+        if (has(a.tasks, "research")) add(5);
+        if (has(a.tasks, "build") || has(a.work, "code")) add(15, "Claude Code is a leading tool for writing software.");
+        if (a.role === "legal" || a.role === "finance") add(5, "Careful reading of long contracts and reports fits your role.");
+      } else {
+        if (has(a.tasks, "research")) add(12, "Research across the web is a particular strength.");
+        if (has(a.tasks, "create")) add(15, "Images, voice and visual work are built in.");
+        if (has(a.tasks, "analyze")) add(8, "It can work directly with spreadsheets and data files.");
+        if (has(a.tasks, "write") || has(a.tasks, "communicate")) add(5);
+        if (has(a.tasks, "build") || has(a.work, "code")) add(10, "Codex handles software work.");
+        if (a.role === "marketing" || a.role === "sales") add(5, "Fast, varied content fits your role.");
+      }
+      if (a.microsoft && !m365) add(12, "It works the same whatever email system you use.");
+      if (m365) add(-5);
+      if (a.invest === "seat" || a.invest === "project") add(10, "You are ready for a per person subscription.");
+      if (a.invest === "none") add(-10);
+      if (a.experience === "weekly" || a.experience === "power") add(5);
+      if (a.data === "regulated") {
+        add(-10);
+        cautions.push("Only the enterprise plan, with the right agreements in place, should see regulated information.");
+      }
+      break;
+    }
+    case "custom_agents": {
+      add(15);
+      if (has(a.tasks, "automate")) add(30, "You want work done end to end, which is what agents are for.");
+      if (has(a.work, "lob")) add(15, "Agents can connect to your business systems directly.");
+      if (a.support === "partner" || a.support === "inhouse") add(15, "You have someone to build and run it with you.");
+      if (a.support === "self") {
+        add(-15);
+        cautions.push("Agents need an IT partner to build, secure and look after them.");
+      }
+      if (a.invest === "project") add(25, "You are ready to invest in a solution built for your business.");
+      if (a.invest === "none") add(-15);
+      if (a.scope === "company") add(10, "One agent setup can serve the whole company.");
+      if (sensitive) add(10, "You decide which AI sees which information, including models on your own hardware.");
+      if (a.experience === "power") add(10);
+      if (a.experience === "new") cautions.push("Most people get more from agents after some time with an everyday assistant.");
+      break;
+    }
+    case "private_models": {
+      add(5);
+      if (a.data === "regulated") add(45, "Your most sensitive information never has to leave your building.");
+      if (a.data === "confidential") add(15, "Client information can stay on hardware you own.");
+      if (a.invest === "project") add(15, "It is a project investment, not a subscription.");
+      if (a.support === "partner" || a.support === "inhouse") add(10);
+      if (a.support === "self") {
+        add(-10);
+        cautions.push("Hardware needs someone to look after it.");
+      }
+      if (a.data === "public" || a.data === "internal") cautions.push("Hosted AI is simpler when the information is not sensitive.");
+      break;
+    }
+  }
+  const bounded = Math.max(0, Math.min(100, score));
+  return { key, score: bounded, fit: fitFor(bounded), reasons, cautions };
+}
+
+// ─── The recommendation ─────────────────────────────────────────────
+
+export interface PathStep {
+  label: string;
+  options: OptionKey[];
+  note: string;
+}
+
+export interface PlanAdvice {
+  verdict: "personal_ok" | "business";
+  headline: string;
+  points: string[];
+}
+
+export interface Recommendation {
+  complete: boolean;
+  scored: Scored[];
+  path: PathStep[];
+  plan: PlanAdvice;
+  roleIdeas: string[];
+}
+
+export const ROLE_IDEAS: Record<Role, string[]> = {
+  owner: [
+    "A Monday summary of what needs your decision, pulled from the week's email and meetings.",
+    "First drafts of proposals, policies and announcements in your voice.",
+    "Plain language answers about your own numbers before you call the accountant.",
+  ],
+  sales: [
+    "Research on a prospect before the call, and a follow up email right after it.",
+    "Proposals and quotes drafted from your notes.",
+    "A daily list of who needs a call back and why.",
+  ],
+  finance: [
+    "Explaining a variance in plain language from the report you already run.",
+    "Spreadsheet formulas and cleanup without searching the web for help.",
+    "First pass review of invoices and statements for anything unusual.",
+  ],
+  operations: [
+    "Meeting recaps with owners and dates, sent the same day.",
+    "Schedules, checklists and procedures written from a rough outline.",
+    "Status reports pulled together from email threads and files.",
+  ],
+  admin: [
+    "Job posts, onboarding checklists and policy updates drafted in minutes.",
+    "Inbox triage that tells you what needs you today.",
+    "Calendars, travel and event plans organized from scattered requests.",
+  ],
+  service: [
+    "Clear, kind replies to customer emails in your company's tone.",
+    "Summaries of long customer histories before you pick up the phone.",
+    "Answers drafted from your own procedures and product documents.",
+  ],
+  legal: [
+    "Contract summaries that flag the clauses worth a closer look.",
+    "Comparisons of two versions of an agreement.",
+    "First drafts of routine letters and clauses for your review.",
+  ],
+  marketing: [
+    "Campaign ideas, posts and email copy in your brand voice.",
+    "Images and presentation drafts to react to instead of a blank page.",
+    "Reviews and survey responses summarized into what customers want.",
+  ],
+  it: [
+    "Scripts and automation written and explained line by line.",
+    "Troubleshooting help from logs and error messages.",
+    "Documentation and runbooks written from what you already did.",
+  ],
+  field: [
+    "Job notes dictated on your phone and turned into a clean report.",
+    "Quick answers from manuals and procedures while you are on site.",
+    "Parts lists, estimates and customer updates drafted from a photo or a voice note.",
+  ],
+};
+
+/** Which questions are still unanswered (multi select questions need at least one pick). */
+export function missingQuestions(a: Answers): QuestionId[] {
+  return QUESTIONS.filter((q) => {
+    const v = a[q.id];
+    return q.multi ? !Array.isArray(v) || v.length === 0 : !v;
+  }).map((q) => q.id);
+}
+
+function planAdvice(a: Answers): PlanAdvice {
+  const companyData = !!a.data && a.data !== "public";
+  const points: string[] = [];
+  let verdict: PlanAdvice["verdict"];
+  let headline: string;
+  if (a.scope === "me" && !companyData) {
+    verdict = "personal_ok";
+    headline = "A personal plan is fine for learning on your own.";
+    points.push("Keep company and client information out of it. Personal plans are governed by your own account settings, and your information may be used to improve the models unless you turn that off.");
+    points.push("Move to a business plan the moment company information or coworkers are involved.");
+  } else {
+    verdict = "business";
+    headline = "Use a business plan, not personal accounts.";
+    points.push("Business plans keep your company's information out of model training by default.");
+    points.push("An administrator controls who has access, and can remove it the day someone leaves.");
+    points.push("Company work stays in company accounts, where your retention and security rules apply.");
+  }
+  if (a.data === "regulated") {
+    points.push("Before any regulated information goes in, confirm the plan includes the agreements your industry requires, such as a business associate agreement for health information. Enterprise plans or private models are usually the answer.");
+  }
+  if (a.personal === "yes") {
+    points.push("People are already using personal accounts for work. Put a written AI policy in place and move that work into company accounts.");
+  } else if (a.personal === "unsure") {
+    points.push("It is worth finding out whether people use personal AI accounts for work. Most companies discover some.");
+  }
+  return { verdict, headline, points };
+}
+
+/** The ladder: where to start, what to add, and where to grow, built from the scores. */
+function buildPath(a: Answers, byKey: Record<OptionKey, Scored>): PathStep[] {
+  const fits = (k: OptionKey, at: Fit[]) => at.includes(byKey[k].fit);
+  const steps: PathStep[] = [];
+  const assistants: OptionKey[] = (["chatgpt", "claude"] as OptionKey[]).sort((x, y) => byKey[y].score - byKey[x].score);
+  const [topAssistant, otherAssistant] = assistants;
+  const close = byKey[topAssistant].score - byKey[otherAssistant].score <= 8;
+  const assistantPick: OptionKey[] = close ? ["chatgpt", "claude"] : [topAssistant];
+  const assistantNote = close
+    ? "Both fit your answers. Try each with a real task from your week before you commit."
+    : `${OPTIONS[topAssistant].name} edges ahead for the work you described.`;
+
+  let assistantsUsed = false;
+  if (a.microsoft === "m365") {
+    const licensed = fits("m365_copilot", ["strong", "good"]) && a.invest !== "none";
+    steps.push({
+      label: "Start here",
+      options: licensed ? ["copilot_chat", "m365_copilot"] : ["copilot_chat"],
+      note: licensed
+        ? "Turn on Copilot Chat for everyone, and give Microsoft 365 Copilot licenses to the people who live in Outlook, Teams and Office."
+        : "Your Microsoft 365 accounts already include Copilot Chat. Build the habit there before you buy anything.",
+    });
+    if (fits(topAssistant, ["strong", "good"])) {
+      steps.push({ label: "Add when you need more", options: assistantPick, note: assistantNote });
+      assistantsUsed = true;
+    }
+  } else {
+    steps.push({ label: "Start here", options: assistantPick, note: assistantNote });
+    assistantsUsed = true;
+  }
+
+  const grow: OptionKey[] = [];
+  if (fits("custom_agents", ["strong", "good", "later"])) grow.push("custom_agents");
+  if (fits("private_models", ["strong", "good"])) grow.push("private_models");
+  if (grow.length) {
+    const ready = fits("custom_agents", ["strong"]) || fits("private_models", ["strong"]);
+    steps.push({
+      label: ready ? "Best in class, and a fit now" : "Best in class, when you are ready",
+      options: grow,
+      note: ready
+        ? "Your answers point to work that agents do best: connected systems, whole processes, and control over where information goes."
+        : "Agents built for your business are where AI does the most. Most companies get there after a first assistant is part of daily work.",
+    });
+  } else if (!assistantsUsed && fits(topAssistant, ["later"])) {
+    steps.push({ label: "Later", options: assistantPick, note: assistantNote });
+  }
+  return steps;
+}
+
+/** The whole recommendation from a set of answers. Deterministic: same answers, same result. */
+export function recommend(a: Answers): Recommendation {
+  const keys = Object.keys(OPTIONS) as OptionKey[];
+  const scored = keys.map((k) => scoreOption(k, a));
+  const byKey = Object.fromEntries(scored.map((s) => [s.key, s])) as Record<OptionKey, Scored>;
+  return {
+    complete: missingQuestions(a).length === 0,
+    scored: [...scored].sort((x, y) => y.score - x.score),
+    path: buildPath(a, byKey),
+    plan: planAdvice(a),
+    roleIdeas: a.role ? ROLE_IDEAS[a.role] : [],
+  };
+}
+
+/** A plain text summary, short enough to send to NOIT with a request (1,000 characters). */
+export function summaryText(a: Answers, r: Recommendation): string {
+  const label = (id: QuestionId) => {
+    const q = QUESTIONS.find((x) => x.id === id)!;
+    const v = a[id];
+    const values = Array.isArray(v) ? v : v ? [v] : [];
+    return values.map((x) => q.choices.find((c) => c.value === x)?.label ?? x).join(", ");
+  };
+  const lines = [
+    "KreweAIM Advisor results",
+    `Choosing for: ${label("scope")}. Systems: ${label("microsoft")}. Most sensitive data: ${label("data")}.`,
+    `Role: ${label("role")}. Experience: ${label("experience")}. Investment: ${label("invest")}. Support: ${label("support")}.`,
+    `Wants help with: ${label("tasks")}.`,
+    ...r.path.map((s) => `${s.label}: ${s.options.map((k) => OPTIONS[k].name).join(" or ")}.`),
+    `Plan: ${r.plan.headline}`,
+  ];
+  return lines.join("\n").slice(0, 1000);
+}
