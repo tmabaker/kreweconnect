@@ -25,8 +25,34 @@ export interface KnownDevice {
   lastSeen: string | null;
 }
 
+export interface EmailActivity {
+  /** Last 30 days. */
+  sent: number;
+  received: number;
+  read: number;
+}
+
+export interface Correspondents {
+  /** Messages sent in the last 10 days. */
+  messages: number;
+  /** Of the people written to, the share outside the company (0 to 100). */
+  externalShare: number;
+  /** Outside domains written to most. Never full addresses. */
+  topDomains: Array<{ domain: string; messages: number }>;
+}
+
+export interface FileActivity {
+  /** Last 30 days. */
+  sharePointFiles: number;
+  oneDriveFiles: number;
+  syncedFiles: number;
+  sharedExternally: number;
+}
+
 export interface KnownProfile {
   readAt: string;
+  /** Where it was read: CIPP (every client tenant) or the KreweConnect app. */
+  source?: "cipp" | "app";
   jobTitle: string | null;
   department: string | null;
   licenses: string[];
@@ -36,6 +62,9 @@ export interface KnownProfile {
   devices: KnownDevice[];
   aiApps: string[];
   businessApps: string[];
+  email?: EmailActivity | null;
+  correspondents?: Correspondents | null;
+  files?: FileActivity | null;
   gaps: string[];
 }
 
@@ -48,7 +77,10 @@ export interface AdvisorSessionView {
   known: KnownProfile | null;
   /** Public advisor: the visitor has left their contact details. */
   leadSaved?: boolean;
-  turnsLeft: number;
+  /** NOIT can email the conversation to the person. */
+  canEmail?: boolean;
+  /** The last address the conversation was emailed to. */
+  emailedTo?: string | null;
 }
 
 export type AdvisorEventType =
@@ -94,6 +126,8 @@ export const askAdvisor = (id: string, message: string) => read(`${S}/${encodeUR
 export const rateAdvisorReply = (id: string, turn: number, rating: "helped" | "not_helpful") =>
   read(`${S}/${encodeURIComponent(id)}/rate`, post({ turn, rating }));
 export const rateAdvisor = (id: string, helped: boolean, note: string) => read(`${S}/${encodeURIComponent(id)}/rate`, post({ helped, note }));
+/** Signed in: always to the person's own work address. */
+export const emailAdvisor = (id: string) => read(`${S}/${encodeURIComponent(id)}/email`, post({}));
 
 /** The calls the advisor page makes, for a signed in person or a public visitor. */
 export interface AdvisorClient {
@@ -105,6 +139,10 @@ export interface AdvisorClient {
   ask(id: string, message: string): Promise<AdvisorSessionView>;
   rateReply(id: string, turn: number, rating: "helped" | "not_helpful"): Promise<AdvisorSessionView>;
   rate(id: string, helped: boolean, note: string): Promise<AdvisorSessionView>;
+  /** Email the conversation. Members get it at their work address; a public visitor types one. */
+  email(id: string, to?: string): Promise<AdvisorSessionView>;
+  /** Members: the address is their sign in, so the page does not ask for one. */
+  asksForAddress: boolean;
 }
 
 export const memberAdvisorClient: AdvisorClient = {
@@ -115,6 +153,8 @@ export const memberAdvisorClient: AdvisorClient = {
   ask: askAdvisor,
   rateReply: rateAdvisorReply,
   rate: rateAdvisor,
+  email: (id) => emailAdvisor(id),
+  asksForAddress: false,
 };
 
 // ─── Public advisor: no sign in ──────────────────────────────────
@@ -123,22 +163,47 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 const PS = "/public/advisor/sessions";
 const PUBLIC_KEY = "kc.aimAdvisor.publicKey";
 
-/** The key that owns this tab's public session. It never leaves the tab except to this site's API. */
-function visitorKey(): string {
+/**
+ * The keys that own this tab's public sessions, by session id. They never
+ * leave the tab except to this site's API. Keyed by id so two sessions
+ * started at once (a fast reload, React's double effect in development) can
+ * never pair one session's id with another's key.
+ */
+const memoryKeys: Record<string, string> = {};
+
+function visitorKey(id: string): string {
   try {
-    return sessionStorage.getItem(PUBLIC_KEY) ?? "";
+    const stored = JSON.parse(sessionStorage.getItem(PUBLIC_KEY) || "{}") as Record<string, string>;
+    return stored[id] ?? memoryKeys[id] ?? "";
   } catch {
-    return memoryKey;
+    return memoryKeys[id] ?? "";
   }
 }
-let memoryKey = "";
 
-async function publicCall(path: string, init: RequestInit = {}): Promise<AdvisorSessionView> {
+function rememberKey(id: string, key: string) {
+  memoryKeys[id] = key;
+  try {
+    let stored: Record<string, string> = {};
+    try {
+      const parsed = JSON.parse(sessionStorage.getItem(PUBLIC_KEY) || "{}");
+      if (parsed && typeof parsed === "object") stored = parsed;
+    } catch {
+      stored = {};
+    }
+    // Keep the last few: a tab only ever needs its current session.
+    const entries = Object.entries({ ...stored, [id]: key }).slice(-5);
+    sessionStorage.setItem(PUBLIC_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Storage blocked: the key lives in memory for this visit.
+  }
+}
+
+async function publicCall(id: string, path: string, init: RequestInit = {}): Promise<AdvisorSessionView> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${PS}${path}`, {
+    response = await fetch(`${API_BASE}${PS}${id ? `/${encodeURIComponent(id)}` : ""}${path}`, {
       ...init,
-      headers: { ...(init.headers as Record<string, string> | undefined), "X-Advisor-Key": visitorKey() },
+      headers: { ...(init.headers as Record<string, string> | undefined), "X-Advisor-Key": id ? visitorKey(id) : "" },
       signal: AbortSignal.timeout(45_000),
     });
   } catch {
@@ -166,24 +231,19 @@ export const COMPANY_SIZES = ["1 to 10", "11 to 50", "51 to 200", "More than 200
 export const publicAdvisorClient: AdvisorClient & { contact(id: string, lead: LeadIn): Promise<AdvisorSessionView> } = {
   storageKey: "kc.aimAdvisor.publicSession",
   start: async (answers) => {
-    const view = (await publicCall("", post({ answers, website: "" }))) as AdvisorSessionView & { key?: string };
-    if (view.key) {
-      memoryKey = view.key;
-      try {
-        sessionStorage.setItem(PUBLIC_KEY, view.key);
-      } catch {
-        // Storage blocked: the key lives in memory for this visit.
-      }
-    }
+    const view = (await publicCall("", "", post({ answers, website: "" }))) as AdvisorSessionView & { key?: string };
+    if (view.key) rememberKey(view.id, view.key);
     return view;
   },
-  get: (id) => publicCall(`/${encodeURIComponent(id)}`),
+  get: (id) => publicCall(id, ""),
   events: (id, events, answers, result) =>
-    publicCall(`/${encodeURIComponent(id)}/events`, post({ events, ...(answers ? { answers } : {}), ...(result !== undefined ? { result } : {}) })),
-  ask: (id, message) => publicCall(`/${encodeURIComponent(id)}/ask`, post({ message })),
-  rateReply: (id, turn, rating) => publicCall(`/${encodeURIComponent(id)}/rate`, post({ turn, rating })),
-  rate: (id, helped, note) => publicCall(`/${encodeURIComponent(id)}/rate`, post({ helped, note })),
-  contact: (id, lead) => publicCall(`/${encodeURIComponent(id)}/contact`, post(lead)),
+    publicCall(id, "/events", post({ events, ...(answers ? { answers } : {}), ...(result !== undefined ? { result } : {}) })),
+  ask: (id, message) => publicCall(id, "/ask", post({ message })),
+  rateReply: (id, turn, rating) => publicCall(id, "/rate", post({ turn, rating })),
+  rate: (id, helped, note) => publicCall(id, "/rate", post({ helped, note })),
+  email: (id, to) => publicCall(id, "/email", post({ email: to ?? "", website: "" })),
+  asksForAddress: true,
+  contact: (id, lead) => publicCall(id, "/contact", post(lead)),
 };
 
 // ─── NOIT review ─────────────────────────────────────────────────
@@ -203,6 +263,7 @@ export interface AdvisorSummary {
   unhelpfulReplies: number;
   rating: boolean | null;
   sentToNoit: boolean;
+  emailed?: boolean;
   lead: { name: string; company: string; email: string } | null;
 }
 
@@ -220,6 +281,7 @@ export interface AdvisorSessionFull {
   thread: Array<AdvisorTurn & { model?: string }>;
   events: Array<{ at: string; type: string; detail?: string }>;
   known?: KnownProfile | null;
+  emails?: Array<{ to: string; at: string }>;
   lead?: { name: string; company: string; email: string; phone: string | null; size: string | null; message: string | null; at: string } | null;
 }
 

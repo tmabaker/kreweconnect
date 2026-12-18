@@ -7,8 +7,10 @@
  * No sign in, so:
  *   - a session belongs to whoever holds its random key (returned once, kept
  *     in the browser tab); only a hash of the key is stored;
- *   - every visitor and the whole site have daily limits, counted in small
- *     blobs under advisor-limits/{day}/ (only hashes, never an address);
+ *   - there is no limit on sessions or questions (Tammy, 2026-12-18); a
+ *     visitor is only slowed down when requests come faster than a person
+ *     types, which stops scripts from running up the AI bill. Counted per
+ *     hour in small blobs under advisor-limits/ (only hashes, never an address);
  *   - KREWEAIM_PUBLIC_ADVISOR=off turns the API off; the page then still
  *     runs the questionnaire, which needs no server.
  */
@@ -21,20 +23,17 @@ import { container, read } from "./kreweaimLearner";
 import { PUBLIC_TENANT, type AdvisorLead, type SessionOwner } from "./kreweaimAdvisor";
 import { redactSecrets } from "./secretGuard";
 
+/**
+ * Requests one visitor can make in an hour. Far beyond what a person does by
+ * hand; they exist only to stop scripts. Emails and contact forms are tighter
+ * because each one sends or keeps something.
+ */
 export const PUBLIC_LIMITS = {
-  /** Sessions one visitor can start in a day. */
-  start: 20,
-  /** Typed questions one visitor can ask in a day, across sessions. */
-  ask: 25,
-  /** Contact forms one visitor can send in a day. */
-  lead: 5,
+  start: 60,
+  ask: 120,
+  email: 10,
+  lead: 10,
 };
-
-/** Typed questions answered for the whole public site in a day, so cost has a ceiling. */
-export function dailyQuestionCap(): number {
-  const n = Number(process.env.KREWEAIM_PUBLIC_DAILY_QUESTIONS);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 150;
-}
 
 export function publicAdvisorOn(): boolean {
   return (process.env.KREWEAIM_PUBLIC_ADVISOR ?? "on").trim().toLowerCase() !== "off";
@@ -76,7 +75,7 @@ export function clientAddress(request: HttpRequest): string {
 
 // ─── Daily limits ────────────────────────────────────────────────
 
-const today = (now = new Date()) => now.toISOString().slice(0, 10).replace(/-/g, "");
+const hourStamp = (now = new Date()) => now.toISOString().slice(0, 13).replace(/[-T]/g, "");
 
 async function bump(path: string, limit: number): Promise<boolean> {
   const blob = (await container()).getBlockBlobClient(path);
@@ -99,28 +98,22 @@ async function bump(path: string, limit: number): Promise<boolean> {
   return false;
 }
 
-/**
- * Count one use against the visitor's limit, and for questions also against
- * the site's daily ceiling. Throws a friendly 429 once either is reached.
- */
+/** Count one request against the visitor's hourly allowance. Throws a friendly 429 past it. */
 export async function spend(kind: keyof typeof PUBLIC_LIMITS, request: HttpRequest, now = new Date()): Promise<void> {
-  const day = today(now);
-  const visitor = sha(`${day}|${clientAddress(request)}|kreweaim-advisor`).slice(0, 32);
-  if (!(await bump(`advisor-limits/${day}/${kind}-${visitor}.json`, PUBLIC_LIMITS[kind]))) {
+  const hour = hourStamp(now);
+  const visitor = sha(`${hour}|${clientAddress(request)}|kreweaim-advisor`).slice(0, 32);
+  if (!(await bump(`advisor-limits/${hour}/${kind}-${visitor}.json`, PUBLIC_LIMITS[kind]))) {
     throw new TooManyRequestsError(
       kind === "lead"
         ? "We already have your details. NOIT Group will be in touch."
-        : "You have reached today's limit for the advisor. Come back tomorrow, or leave your details and NOIT Group will reach out."
+        : "That is a lot of requests in a short time. Give it a few minutes and try again."
     );
-  }
-  if (kind === "ask" && !(await bump(`advisor-limits/${day}/ask-all.json`, dailyQuestionCap()))) {
-    throw new TooManyRequestsError("The advisor has answered all the questions it can today. Leave your details and NOIT Group will answer yours personally.");
   }
 }
 
 // ─── Contact details ─────────────────────────────────────────────
 
-const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+export const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 export const COMPANY_SIZES = ["1 to 10", "11 to 50", "51 to 200", "More than 200"];
 
 const field = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
@@ -150,4 +143,11 @@ export function cleanLead(raw: Record<string, unknown>, now = new Date()): Advis
 }
 
 /** The hidden form field people never see. Anything typed into it came from a bot. */
+/** An address someone typed to have their conversation emailed to them. */
+export function cleanEmail(v: unknown): string {
+  const email = field(v, 160).toLowerCase();
+  if (!EMAIL_RE.test(email)) throw new BadRequestError("Add an email address we can send it to.");
+  return email;
+}
+
 export const isBot = (body: Record<string, unknown>) => typeof body.website === "string" && body.website.trim() !== "";

@@ -69,6 +69,19 @@ profile.readKnownProfile = async (tenantId, userId) => {
   };
 };
 
+// CIPP: by default it manages no extra companies; a test adds one.
+const cipp = require("../dist/src/lib/cippClient.js");
+const cippManaged = new Map();
+cipp.cippTenant = async (id) => cippManaged.get(String(id).toLowerCase()) ?? null;
+
+// Mail: record what would be sent instead of calling Graph.
+const mail = require("../dist/src/lib/advisorMail.js");
+const realSendTranscript = mail.sendTranscript;
+const sent = [];
+mail.sendTranscript = async (session, to, publicPage) => {
+  sent.push({ to, publicPage, ...mail.transcriptText(session, publicPage) });
+};
+
 require("../dist/src/functions/kreweaimAdvisor.js");
 const advisor = require("../dist/src/lib/kreweaimAdvisor.js");
 
@@ -139,7 +152,7 @@ test("a session starts on open and logs every step, answer and the path shown", 
   assert.equal(started.status, 201);
   patSession = started.body.id;
   assert.match(patSession, /^\d{8}T\d{6}Z-[0-9a-f]{12}$/);
-  assert.equal(started.body.turnsLeft, advisor.MAX_ADVISOR_TURNS);
+  assert.equal("turnsLeft" in started.body, false, "there is no question limit");
 
   const answers = { scope: "company", microsoft: "m365", tasks: ["write", "automate"] };
   const result = { path: [{ label: "Start here", options: ["copilot_chat"] }], scores: { copilot_chat: 85.4 }, verdict: "business" };
@@ -167,7 +180,6 @@ test("typed questions are answered from NOIT guidance and the person's answers, 
   assert.equal(r.body.thread.length, 2);
   assert.equal(r.body.thread[0].text, "Should I just buy ChatGPT Plus for myself?");
   assert.equal(r.body.thread[1].text, "Start with Copilot Chat, it is already yours.", "writing rules applied");
-  assert.equal(r.body.turnsLeft, advisor.MAX_ADVISOR_TURNS - 1);
 
   const { system, user } = asked.at(-1);
   assert.match(system, /Never recommend or excuse a personal subscription/);
@@ -296,6 +308,49 @@ test("people at NOIT's clients get what NOIT knows; anyone else gets the generic
   assert.equal(generic.status, 201);
   assert.equal(generic.body.known, null);
   assert.equal(profileReads.length, before + 1, "Graph is never read for a company NOIT does not manage");
+
+  // Every company CIPP manages counts, even one missing from CLIENT_TENANTS.
+  cippManaged.set(outsider.tenantId, { id: outsider.tenantId, name: "Elsewhere LLC", domain: "elsewhere.test" });
+  const viaCipp = await call(S, { caller: outsider, body: {} });
+  cippManaged.clear();
+  assert.equal(viaCipp.body.known.jobTitle, "Service Advisor");
+  assert.deepEqual(profileReads.at(-1), { tenantId: outsider.tenantId, userId: outsider.userObjectId });
+});
+
+test("profile parsing: email, who they write to, and file activity", () => {
+  const rows = [
+    { userPrincipalName: "Other@acme.test", sendCount: 1 },
+    { userPrincipalName: "SAM@acme.test", sendCount: "312", receiveCount: 1450, readCount: 900 },
+  ];
+  const row = profile.reportRow(rows, "sam@acme.test");
+  assert.deepEqual(profile.readEmailActivity(row), { sent: 312, received: 1450, read: 900 });
+  assert.equal(profile.readEmailActivity(profile.reportRow(rows, "nobody@acme.test")), null);
+
+  assert.deepEqual(
+    profile.readFileActivity({ viewedOrEditedFileCount: 40, syncedFileCount: 3, sharedExternallyFileCount: 1 }, { viewedOrEditedFileCount: 12, syncedFileCount: 2 }),
+    { sharePointFiles: 40, oneDriveFiles: 12, syncedFiles: 5, sharedExternally: 1 }
+  );
+  assert.equal(profile.readFileActivity(null, null), null);
+
+  const trace = [
+    { MessageId: "m1", RecipientAddress: "a@Acme.test", Subject: "Payroll for Q4" },
+    { MessageId: "m1", RecipientAddress: "b@lender.example", Subject: "Payroll for Q4" },
+    { MessageId: "m2", RecipientAddress: "c@lender.example", Subject: "Loan 4471" },
+    { MessageId: "m3", RecipientAddress: "d@title.example", Subject: "Closing" },
+  ];
+  const who = profile.readCorrespondents(trace, ["acme.test"]);
+  assert.deepEqual(who, { messages: 3, externalShare: 75, topDomains: [{ domain: "lender.example", messages: 2 }, { domain: "title.example", messages: 1 }] });
+  assert.doesNotMatch(JSON.stringify(who), /Payroll|Loan|Closing|@/, "subjects and addresses are never kept");
+  assert.equal(profile.readCorrespondents([], ["acme.test"]), null);
+
+  const lines = profile.describeProfile({
+    readAt: "", source: "cipp", jobTitle: null, department: null, licenses: [], microsoft365: true, desktopOffice: true, copilotLicense: false,
+    devices: [], aiApps: [], businessApps: [], email: { sent: 312, received: 1450, read: 900 }, correspondents: who,
+    files: { sharePointFiles: 40, oneDriveFiles: 12, syncedFiles: 5, sharedExternally: 1 }, gaps: [],
+  });
+  assert.match(lines, /312 sent/);
+  assert.match(lines, /75% were outside the company/);
+  assert.doesNotMatch(lines, /lender\.example/, "outside domains are not sent to the model");
 });
 
 test("profile parsing: licenses, devices and software", () => {
@@ -328,7 +383,6 @@ test("anyone can use the public advisor without signing in, and Graph is never r
   assert.equal(started.status, 201);
   assert.match(started.body.key, /^[0-9a-f]{48}$/);
   assert.equal(started.body.known, null);
-  assert.equal(started.body.turnsLeft, advisor.MAX_PUBLIC_TURNS);
   assert.equal(profileReads.length, reads);
   const { id, key } = started.body;
 
@@ -340,7 +394,6 @@ test("anyone can use the public advisor without signing in, and Graph is never r
   assert.equal(r.status, 200);
   assert.equal(r.body.thread.length, 2);
   assert.match(asked.at(-1).system, /not a NOIT Group client yet/);
-  assert.equal(r.body.turnsLeft, advisor.MAX_PUBLIC_TURNS - 1);
 
   const ev = await call(`${PS}/{sessionId}/events`, { caller: null, params: one(id), headers: visitor(key), body: { events: [{ type: "completed" }] } });
   assert.equal(ev.status, 200);
@@ -390,36 +443,93 @@ test("bots that fill the hidden field get nothing saved", async () => {
   assert.equal(after, before);
 });
 
-test("each visitor and the whole site have daily limits", async () => {
+test("there is no question limit, only a guard against scripts", async () => {
   const pub = require("../dist/src/lib/publicAdvisor.js");
   const ip = "198.51.100.9";
   for (let i = 0; i < pub.PUBLIC_LIMITS.start; i++) assert.equal((await call(PS, { caller: null, headers: visitor("", ip), body: {} })).status, 201);
   const over = await call(PS, { caller: null, headers: visitor("", ip), body: {} });
   assert.equal(over.status, 429);
+  assert.match(over.body.message, /few minutes/);
   assert.equal((await call(PS, { caller: null, headers: visitor("", "198.51.100.10"), body: {} })).status, 201, "another visitor is not affected");
 
-  process.env.KREWEAIM_PUBLIC_DAILY_QUESTIONS = "1"; // one already used today by the first public test
-  const { id, key } = (await call(PS, { caller: null, headers: visitor("", "198.51.100.11"), body: {} })).body;
-  const capped = await call(`${PS}/{sessionId}/ask`, { caller: null, params: one(id), headers: visitor(key, "198.51.100.11"), body: { message: "Copilot or ChatGPT?" } });
-  assert.equal(capped.status, 429);
-  assert.match(capped.body.message, /all the questions it can today/);
-  delete process.env.KREWEAIM_PUBLIC_DAILY_QUESTIONS;
+  // A long conversation keeps going: no per session question limit.
+  const pubIp = "198.51.100.20";
+  const { id, key } = (await call(PS, { caller: null, headers: visitor("", pubIp), body: {} })).body;
+  const stored = await advisor.readSession("public", id);
+  await advisor.updateOwnSession(pub.publicOwner(key), id, (x) => {
+    for (let i = 0; i < 40; i++) x.thread.push({ from: "you", text: "q", at: stored.session.startedAt }, { from: "advisor", text: "a", at: stored.session.startedAt });
+  });
+  const r = await call(`${PS}/{sessionId}/ask`, { caller: null, params: one(id), headers: visitor(key, pubIp), body: { message: "one more?" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.thread.length, 82);
+
+  const member = await call(S, { caller: sam, body: {} });
+  await advisor.updateOwnSession({ tenantId: ACME, userId: sam.userObjectId, upn: sam.userPrincipalName }, member.body.id, (x) => {
+    for (let i = 0; i < 40; i++) x.thread.push({ from: "you", text: "q", at: x.startedAt }, { from: "advisor", text: "a", at: x.startedAt });
+  });
+  assert.equal((await call(`${S}/{sessionId}/ask`, { caller: sam, params: one(member.body.id), body: { message: "and another?" } })).status, 200);
 
   process.env.KREWEAIM_PUBLIC_ADVISOR = "off";
   assert.equal((await call(PS, { caller: null, headers: visitor("", "198.51.100.12"), body: {} })).status, 503);
   delete process.env.KREWEAIM_PUBLIC_ADVISOR;
 });
 
-test("a public session has a smaller question limit", async () => {
-  const ip = "198.51.100.20";
+test("a signed in person can email the conversation, only ever to their own address", async () => {
+  delete process.env.KREWEAIM_ADVISOR_MAIL_FROM;
+  const before = (await call(`${S}/{sessionId}`, { method: "GET", params: one(patSession) })).body;
+  assert.equal(before.canEmail, false, "the button stays hidden until mail is set up");
+
+  process.env.KREWEAIM_ADVISOR_MAIL_FROM = "advisor@noit.test";
+  const r = await call(`${S}/{sessionId}/email`, { params: one(patSession), body: { email: "someone@else.test" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.canEmail, true);
+  assert.equal(r.body.emailedTo, "pat@acme.test");
+  const mailed = sent.at(-1);
+  assert.equal(mailed.to, "pat@acme.test");
+  assert.equal(mailed.publicPage, false);
+  assert.equal(mailed.subject, "Your KreweAIM Advisor questions and answers");
+  assert.match(mailed.body, /You asked: Should I just buy ChatGPT Plus for myself\?/);
+  assert.match(mailed.body, /Start with Copilot Chat, it is already yours\./);
+  assert.doesNotMatch(mailed.body, /\s[—–-]\s/, "no dashes as punctuation");
+  const withPath = mail.transcriptText({ thread: [], result: { path: [{ label: "Start here", options: ["copilot_chat"] }, { label: "Then", options: ["chatgpt", "claude"] }] } }, false);
+  assert.match(withPath.body, /Your AI path\n  Start here: Microsoft 365 Copilot Chat\n  Then: ChatGPT or Claude/);
+  assert.match(withPath.body, /You have not typed any questions yet/);
+
+  const stored = (await advisor.readSession(ACME, patSession)).session;
+  assert.equal(stored.emails.at(-1).to, "pat@acme.test");
+  assert.equal(stored.events.at(-1).type, "emailed");
+  const review = await call("kreweaim/advisor/review", { method: "GET", caller: staff });
+  assert.equal(review.body.sessions.find((x) => x.id === patSession).emailed, true);
+
+  // Someone else cannot email another person's session.
+  assert.equal((await call(`${S}/{sessionId}/email`, { caller: sam, params: one(patSession), body: {} })).status, 404);
+});
+
+test("a public visitor can email the conversation to an address they type", async () => {
+  process.env.KREWEAIM_ADVISOR_MAIL_FROM = "advisor@noit.test";
+  const ip = "198.51.100.30";
   const { id, key } = (await call(PS, { caller: null, headers: visitor("", ip), body: {} })).body;
-  const s = await advisor.readSession("public", id);
-  // Fill the thread directly rather than spend the site's daily questions.
-  const pubOwner = require("../dist/src/lib/publicAdvisor.js").publicOwner(key);
-  await advisor.updateOwnSession(pubOwner, id, (x) => {
-    for (let i = 0; i < advisor.MAX_PUBLIC_TURNS; i++) x.thread.push({ from: "you", text: "q", at: s.session.startedAt }, { from: "advisor", text: "a", at: s.session.startedAt });
-  });
-  const r = await call(`${PS}/{sessionId}/ask`, { caller: null, params: one(id), headers: visitor(key, ip), body: { message: "one more?" } });
-  assert.equal(r.status, 400);
-  assert.match(r.body.message, /Leave your details below/);
+  const e = (body, from = ip) => call(`${PS}/{sessionId}/email`, { caller: null, params: one(id), headers: visitor(key, from), body });
+  assert.equal((await e({ email: "not an email", website: "" })).status, 400);
+
+  const count = sent.length;
+  const bot = await e({ email: "victim@spam.example", website: "http://spam.example" });
+  assert.equal(bot.status, 200);
+  assert.equal(sent.length, count, "nothing is sent for a bot");
+
+  const ok = await e({ email: "Dana@BayouDental.example", website: "" });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.emailedTo, "dana@bayoudental.example");
+  assert.equal(sent.at(-1).publicPage, true);
+  assert.match(sent.at(-1).body, /Reply to this email to start a conversation/);
+
+  const pub = require("../dist/src/lib/publicAdvisor.js");
+  for (let i = 1; i < pub.PUBLIC_LIMITS.email; i++) assert.equal((await e({ email: "dana@bayoudental.example", website: "" })).status, 200);
+  assert.equal((await e({ email: "dana@bayoudental.example", website: "" })).status, 429, "a few emails an hour, so the page cannot be used to send spam");
+
+  // Not set up: a clear error, nothing recorded.
+  mail.sendTranscript = realSendTranscript;
+  delete process.env.KREWEAIM_ADVISOR_MAIL_FROM;
+  const off = await call(`${PS}/{sessionId}/email`, { caller: null, params: one(id), headers: visitor(key, "198.51.100.31"), body: { email: "dana@bayoudental.example", website: "" } });
+  assert.equal(off.status, 503);
 });

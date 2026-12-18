@@ -714,6 +714,7 @@ export function prefillFromProfile(p: KnownProfile | null | undefined): Partial<
 }
 
 const listText = (items: string[]) => (items.length <= 1 ? items[0] ?? "" : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+const count = (n: number) => n.toLocaleString("en-US");
 
 function deviceText(d: KnownProfile["devices"][number]): string {
   const what = d.release ?? d.os;
@@ -729,6 +730,9 @@ function deviceText(d: KnownProfile["devices"][number]): string {
 const computers = (p: KnownProfile) => p.devices.filter((d) => d.kind === "computer");
 const lowMemory = (p: KnownProfile) => computers(p).some((d) => d.memoryGb !== null && d.memoryGb < 8);
 const onWindows10 = (p: KnownProfile) => computers(p).some((d) => d.release === "Windows 10");
+/** About ten or more a working day. */
+const heavyEmail = (p: KnownProfile) => !!p.email && (p.email.sent >= 200 || p.email.received >= 1000);
+const heavyFiles = (p: KnownProfile) => !!p.files && p.files.sharePointFiles + p.files.oneDriveFiles >= 50;
 const CHAT_APPS = ["ChatGPT", "Claude", "Perplexity", "Grok", "Google Gemini"];
 const LOCAL_MODEL_APPS = ["Ollama", "LM Studio"];
 
@@ -741,6 +745,16 @@ function adjustForKnown(s: Scored, a: Answers, p: KnownProfile | null): Scored {
   if (s.key === "m365_copilot" && p.copilotLicense) {
     score += 25;
     reasons.unshift("You already have a Microsoft 365 Copilot license, so it is paid for.");
+  }
+  if (s.key === "m365_copilot" && p.microsoft365 && (heavyEmail(p) || heavyFiles(p))) {
+    score += 10;
+    reasons.push(
+      heavyEmail(p) && heavyFiles(p)
+        ? "You handle a lot of email and company files, which is where Copilot inside Microsoft 365 saves the most time."
+        : heavyEmail(p)
+          ? "You handle a lot of email, and Copilot in Outlook drafts replies and sums up long threads."
+          : "You work in a lot of company files, and Copilot can find and sum them up for you."
+    );
   }
   if (s.key === "copilot_chat" && p.microsoft365 && a.microsoft !== "m365") {
     reasons.push("NOIT's records show a Microsoft 365 work account for you.");
@@ -762,6 +776,17 @@ export function knownFit(p: KnownProfile, path: PathStep[]): KnownFit {
   for (const d of p.devices) facts.push(`Your ${deviceText(d)}`);
   if (p.aiApps.length) facts.push(`AI apps on your computer: ${p.aiApps.join(", ")}`);
   if (p.businessApps.length) facts.push(`Software we see: ${p.businessApps.join(", ")}`);
+  if (p.email) facts.push(`Email in the last 30 days: ${count(p.email.sent)} sent, ${count(p.email.received)} received`);
+  if (p.correspondents?.messages) {
+    const outside = p.correspondents.topDomains.map((d) => d.domain);
+    facts.push(
+      `Of the people you emailed in the last 10 days, ${p.correspondents.externalShare}% work outside your company` +
+        (outside.length ? `, most often at ${listText(outside.slice(0, 3))}` : "")
+    );
+  }
+  if (p.files) {
+    facts.push(`Files in the last 30 days: ${count(p.files.sharePointFiles)} in SharePoint and ${count(p.files.oneDriveFiles)} in OneDrive`);
+  }
 
   const notes: string[] = [];
   if (p.copilotLicense) notes.push("You already have a Microsoft 365 Copilot license. It is paid for, so it is the place to start.");
@@ -780,6 +805,18 @@ export function knownFit(p: KnownProfile, path: PathStep[]): KnownFit {
   }
   if (p.devices.length && !computers(p).length) {
     notes.push("The devices NOIT manages for you are phones or tablets. The Copilot, ChatGPT and Claude mobile apps all work well, and talking to them is often quicker than typing.");
+  }
+  if (p.microsoft365 && heavyEmail(p)) {
+    notes.push("You handle a lot of email. Copilot in Outlook drafts replies and sums up long threads, which is where most people save time first.");
+  }
+  if (p.correspondents && p.correspondents.messages >= 5 && p.correspondents.externalShare >= 40) {
+    notes.push("Much of your email goes to people outside your company. Their details belong only in a company business AI account, never a personal one.");
+  }
+  if (p.microsoft365 && heavyFiles(p)) {
+    notes.push("You work in a lot of SharePoint and OneDrive files. Copilot can find and sum them up, once NOIT Group checks that nothing is shared more widely than it should be.");
+  }
+  if (p.files && p.files.sharedExternally > 0) {
+    notes.push("You share files with people outside your company. Let NOIT Group connect any AI tool to your files, so nothing reaches further than you meant.");
   }
   const chat = p.aiApps.filter((x) => CHAT_APPS.includes(x));
   if (chat.length) {

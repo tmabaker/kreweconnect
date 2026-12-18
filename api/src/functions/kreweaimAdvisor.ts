@@ -8,11 +8,13 @@
  *   POST /api/kreweaim/advisor/sessions/{sessionId}/events   record steps { events, answers?, result? }
  *   POST /api/kreweaim/advisor/sessions/{sessionId}/ask      a typed question { message }
  *   POST /api/kreweaim/advisor/sessions/{sessionId}/rate     { turn, rating } or { helped, note? }
+ *   POST /api/kreweaim/advisor/sessions/{sessionId}/email    the conversation, to the caller's own sign in address
  *
  * Public (no sign in; people who are not NOIT clients yet):
  *   POST /api/public/advisor/sessions                        start { answers?, website } -> { ...session, key }
  *   GET|POST /api/public/advisor/sessions/{sessionId}[/events|/ask|/rate]   as above, with header X-Advisor-Key
  *   POST /api/public/advisor/sessions/{sessionId}/contact    { name, company, email, phone?, size?, message?, consent, website }
+ *   POST /api/public/advisor/sessions/{sessionId}/email      { email, website } the conversation, to that address
  *
  * NOIT staff only:
  *   GET  /api/kreweaim/advisor/review                        recent sessions, every company and the public page
@@ -20,12 +22,14 @@
  *
  * A signed in person reads and writes only sessions they started (tid + oid
  * from their token); a public visitor only the session whose key they hold.
- * Public routes have per visitor and daily limits (lib/publicAdvisor.ts).
+ * There is no limit on sessions or questions. Public routes only slow a
+ * visitor down when requests come faster than a person could make them
+ * (lib/publicAdvisor.ts).
  *
  * For people at NOIT and its client companies, starting a session also reads
  * what NOIT already knows about them from Graph (lib/advisorProfile.ts): job
- * title, licenses, their Intune devices and notable software. Nobody else gets
- * a Graph lookup.
+ * title, licenses, Intune devices and software, and email and file activity,
+ * through CIPP for every tenant CIPP manages. Nobody else gets a lookup.
  */
 
 import { app, type HttpRequest, type HttpResponseInit } from "@azure/functions";
@@ -41,7 +45,6 @@ import {
   createSession,
   listSessions,
   MAX_ADVISOR_MESSAGE,
-  maxTurns,
   PUBLIC_TENANT,
   publicSession,
   readOwnSession,
@@ -52,7 +55,9 @@ import {
   type SessionOwner,
 } from "../lib/kreweaimAdvisor";
 import { readKnownProfile, type KnownProfile } from "../lib/advisorProfile";
-import { cleanLead, isBot, newVisitorKey, ownerFromRequest, publicOwner, requirePublicAdvisor, spend } from "../lib/publicAdvisor";
+import { cleanEmail, cleanLead, isBot, newVisitorKey, ownerFromRequest, publicOwner, requirePublicAdvisor, spend } from "../lib/publicAdvisor";
+import { cippTenant } from "../lib/cippClient";
+import { sendTranscript } from "../lib/advisorMail";
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -60,14 +65,15 @@ function owner(caller: CallerContext): SessionOwner {
   return { tenantId: caller.tenantId, userId: caller.userObjectId, upn: caller.userPrincipalName };
 }
 
-/** NOIT and its client companies: the tenants whose systems NOIT manages. Everyone else gets the generic advisor. */
-function isKnownTenant(tenantId: string): boolean {
+/** NOIT and every company it manages (CLIENT_TENANTS or CIPP). Everyone else gets the generic advisor. */
+async function isKnownTenant(tenantId: string): Promise<boolean> {
   const t = tenantId.toLowerCase();
-  return t === config.mspTenantId.toLowerCase() || config.clientTenants.some((c) => c.id.toLowerCase() === t);
+  if (t === config.mspTenantId.toLowerCase() || config.clientTenants.some((c) => c.id.toLowerCase() === t)) return true;
+  return !!(await cippTenant(t).catch(() => null));
 }
 
 async function knownProfile(caller: CallerContext): Promise<KnownProfile | null> {
-  if (!isKnownTenant(caller.tenantId) || !caller.userObjectId) return null;
+  if (!caller.userObjectId || !(await isKnownTenant(caller.tenantId))) return null;
   return readKnownProfile(caller.tenantId, caller.userObjectId).catch(() => null);
 }
 
@@ -111,20 +117,24 @@ async function logEvents(o: SessionOwner, id: string, body: Record<string, unkno
   return { status: 200, headers: noStore, jsonBody: publicSession(session) };
 }
 
-/** Check a question before anything is spent on it: empty, too long, or over the session's limit. */
+/** Check a question before anything is spent on it: empty or too long. There is no limit on how many. */
 async function checkQuestion(o: SessionOwner, id: string, body: Record<string, unknown>) {
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!message) throw new BadRequestError("Type a question first.");
   if (message.length > MAX_ADVISOR_MESSAGE) throw new BadRequestError(`Keep questions under ${MAX_ADVISOR_MESSAGE} characters.`);
   const { session } = await readOwnSession(o, id);
-  if (session.thread.filter((t) => t.from === "you").length >= maxTurns(session)) {
-    throw new BadRequestError(
-      session.tenantId === PUBLIC_TENANT
-        ? "This session has reached its question limit. Leave your details below and NOIT Group will pick up the conversation."
-        : "This session has reached its question limit. Start over for a fresh one, or send your summary to NOIT Group."
-    );
-  }
   return { message, session };
+}
+
+async function email(o: SessionOwner, id: string, to: string): Promise<HttpResponseInit> {
+  const { session } = await readOwnSession(o, id);
+  await sendTranscript(session, to, session.tenantId === PUBLIC_TENANT);
+  const saved = await updateOwnSession(o, id, (s) => {
+    const now = new Date().toISOString();
+    s.emails = [...(s.emails ?? []), { to, at: now }].slice(-20);
+    s.events.push({ at: now, type: "emailed", detail: to });
+  });
+  return { status: 200, headers: noStore, jsonBody: publicSession(saved) };
 }
 
 async function ask(o: SessionOwner, id: string, message: string, session: Awaited<ReturnType<typeof readOwnSession>>["session"]): Promise<HttpResponseInit> {
@@ -224,6 +234,14 @@ app.http("kreweaimAdvisorRate", {
   handler: withAuth(async (request, caller) => rate(owner(caller), sessionId(request.params), await readJsonBody(request))),
 });
 
+app.http("kreweaimAdvisorEmail", {
+  methods: ["POST", "OPTIONS"],
+  authLevel: "anonymous",
+  route: "kreweaim/advisor/sessions/{sessionId}/email",
+  // Only ever to the signed in person's own address, so this cannot send mail to anyone else.
+  handler: withAuth(async (request, caller) => email(owner(caller), sessionId(request.params), cleanEmail(caller.userPrincipalName))),
+});
+
 // ─── Public: no sign in ─────────────────────────────────────────
 
 const P = "public/advisor/sessions";
@@ -308,6 +326,25 @@ app.http("kreweaimPublicAdvisorContact", {
       s.events.push({ at: lead.at, type: "lead_saved", detail: lead.company });
     });
     return { status: 200, headers: noStore, jsonBody: publicSession(saved) };
+  }),
+});
+
+app.http("kreweaimPublicAdvisorEmail", {
+  methods: ["POST", "OPTIONS"],
+  authLevel: "anonymous",
+  route: `${P}/{sessionId}/email`,
+  handler: withPublic(async (request) => {
+    requirePublicAdvisor();
+    const o = ownerFromRequest(request);
+    const id = sessionId(request.params);
+    const body = await readJsonBody(request);
+    if (isBot(body)) {
+      const { session } = await readOwnSession(o, id);
+      return { status: 200, headers: noStore, jsonBody: publicSession(session) };
+    }
+    const to = cleanEmail(body.email);
+    await spend("email", request);
+    return email(o, id, to);
   }),
 });
 

@@ -3,25 +3,31 @@
  * Advisor can tailor its suggestions and never suggest something their
  * computer will not run easily (Tammy, 2026-12-18).
  *
- * Read with the KreweConnect app's own consent in the person's tenant, about
- * the signed in person only:
- *   - job title and department                       (User.Read.All)
- *   - Microsoft licenses                              (User.Read.All)
- *   - the Intune devices assigned to them: system,
- *     model, memory, storage, processor              (DeviceManagementManagedDevices.ReadWrite.All)
- *   - notable software Intune found on those devices  (same permission)
+ * About the signed in person only:
+ *   - job title, department and Microsoft licenses
+ *   - the Intune devices assigned to them: system, model, memory, storage, processor
+ *   - notable software Intune found on those devices
+ *   - how much email they send, receive and read (30 day usage report)
+ *   - who they email: a 10 day message trace, kept only as counts, the share
+ *     that goes outside the company and the outside domains they write to most
+ *   - how much they work in SharePoint and OneDrive files (30 day usage reports)
  *
- * Device detail and found software come from Graph beta, the only place
- * Microsoft serves them (verified 2026-12-18: v1.0 returns 400 for
- * detectedApps). Every read is optional: whatever cannot be read is listed in
- * `gaps` and the advisor carries on without it.
+ * Read through CIPP when it is set up (lib/cippClient.ts), which reaches every
+ * client tenant, falling back to the KreweConnect app's own consent. The usage
+ * reports and the message trace come only through CIPP: the KreweConnect app
+ * holds no Reports or Exchange rights. Device detail and found software come
+ * from Graph beta, the only place Microsoft serves them (verified 2026-12-18:
+ * v1.0 answers 400 for detectedApps). OneDrive shortcuts themselves cannot be
+ * listed: CIPP blocks folder listings because they carry download links, so
+ * SharePoint file activity stands in for them.
  *
- * It never reads mail, files, chats or calendars, and it never records device
- * names, serial numbers or the full software list: only what bears on the AI
- * decision.
+ * Every read is optional: whatever cannot be read is listed in `gaps` and the
+ * advisor carries on. Mail bodies, subjects, file names, device names and
+ * serial numbers are never read or kept.
  */
 
 import { getAppToken } from "./tokenService";
+import { cippExo, cippGraph, cippTenant, type CippTenant } from "./cippClient";
 
 const GRAPH = "https://graph.microsoft.com";
 const TIME_LIMIT_MS = 8000;
@@ -41,8 +47,34 @@ export interface KnownDevice {
   lastSeen: string | null;
 }
 
+export interface EmailActivity {
+  /** Last 30 days. */
+  sent: number;
+  received: number;
+  read: number;
+}
+
+export interface Correspondents {
+  /** Messages sent in the last 10 days. */
+  messages: number;
+  /** Of the people written to, the share outside the company (0 to 100). */
+  externalShare: number;
+  /** Outside domains written to most, with message counts. Never full addresses. */
+  topDomains: Array<{ domain: string; messages: number }>;
+}
+
+export interface FileActivity {
+  /** Last 30 days. */
+  sharePointFiles: number;
+  oneDriveFiles: number;
+  syncedFiles: number;
+  sharedExternally: number;
+}
+
 export interface KnownProfile {
   readAt: string;
+  /** Where it was read: CIPP (every client tenant) or the KreweConnect app. */
+  source: "cipp" | "app";
   jobTitle: string | null;
   department: string | null;
   licenses: string[];
@@ -52,6 +84,9 @@ export interface KnownProfile {
   devices: KnownDevice[];
   aiApps: string[];
   businessApps: string[];
+  email: EmailActivity | null;
+  correspondents: Correspondents | null;
+  files: FileActivity | null;
   gaps: string[];
 }
 
@@ -182,72 +217,195 @@ export function readApps(names: string[]): { aiApps: string[]; businessApps: str
   return { aiApps: pick(AI_APPS), businessApps: pick(BUSINESS_APPS) };
 }
 
+// ─── Activity ────────────────────────────────────────────────────
+
+const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
+const domainOf = (address: unknown) => (typeof address === "string" && address.includes("@") ? address.split("@").pop()!.trim().toLowerCase() : "");
+
+/** The person's row in a usage report, or null when reports conceal names (an admin setting) or they are not listed. */
+export function reportRow(rows: Array<Record<string, unknown>>, upn: string): Record<string, unknown> | null {
+  const want = upn.toLowerCase();
+  return rows.find((r) => String(r.userPrincipalName ?? "").toLowerCase() === want) ?? null;
+}
+
+export function readEmailActivity(row: Record<string, unknown> | null): EmailActivity | null {
+  return row ? { sent: num(row.sendCount), received: num(row.receiveCount), read: num(row.readCount) } : null;
+}
+
+export function readFileActivity(sharePoint: Record<string, unknown> | null, oneDrive: Record<string, unknown> | null): FileActivity | null {
+  if (!sharePoint && !oneDrive) return null;
+  return {
+    sharePointFiles: num(sharePoint?.viewedOrEditedFileCount),
+    oneDriveFiles: num(oneDrive?.viewedOrEditedFileCount),
+    syncedFiles: num(sharePoint?.syncedFileCount) + num(oneDrive?.syncedFileCount),
+    sharedExternally: num(sharePoint?.sharedExternallyFileCount) + num(oneDrive?.sharedExternallyFileCount),
+  };
+}
+
+/**
+ * Who they write to, from message trace rows: one row per recipient per
+ * message. Only recipient domains are looked at; subjects and addresses are
+ * dropped here and never stored.
+ */
+export function readCorrespondents(rows: Array<Record<string, unknown>>, companyDomains: string[]): Correspondents | null {
+  if (!rows.length) return null;
+  const own = new Set(companyDomains.map((d) => d.toLowerCase()));
+  const messages = new Set<string>();
+  const perDomain = new Map<string, Set<string>>();
+  let recipients = 0;
+  let external = 0;
+  for (const r of rows) {
+    const id = String(r.MessageId ?? r.MessageTraceId ?? "");
+    const domain = domainOf(r.RecipientAddress);
+    if (!domain) continue;
+    messages.add(id);
+    recipients++;
+    if (own.has(domain)) continue;
+    external++;
+    if (!perDomain.has(domain)) perDomain.set(domain, new Set());
+    perDomain.get(domain)!.add(id);
+  }
+  if (!recipients) return null;
+  const topDomains = [...perDomain.entries()]
+    .map(([domain, ids]) => ({ domain, messages: ids.size }))
+    .sort((a, b) => b.messages - a.messages || a.domain.localeCompare(b.domain))
+    .slice(0, 5);
+  return { messages: messages.size, externalShare: Math.round((external / recipients) * 100), topDomains };
+}
+
 // ─── Reading it ──────────────────────────────────────────────────
 
-async function graph<T>(tenantId: string, version: "v1.0" | "beta", path: string): Promise<T> {
-  const token = await getAppToken(tenantId);
-  const res = await fetch(`${GRAPH}/${version}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(TIME_LIMIT_MS),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
+type Rows = Array<Record<string, unknown>>;
+
+/** Where Graph reads go: through CIPP, or straight to Graph as the KreweConnect app. */
+interface Source {
+  kind: "cipp" | "app";
+  list(version: "v1.0" | "beta", path: string, query?: Record<string, string>): Promise<Rows>;
+}
+
+function appSource(tenantId: string): Source {
+  return {
+    kind: "app",
+    async list(version, path, query = {}) {
+      const token = await getAppToken(tenantId);
+      const qs = new URLSearchParams(query).toString();
+      const res = await fetch(`${GRAPH}/${version}${path}${qs ? `?${qs}` : ""}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(TIME_LIMIT_MS),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = (await res.json()) as { value?: Rows } & Record<string, unknown>;
+      return Array.isArray(body.value) ? body.value : [body];
+    },
+  };
+}
+
+function cippSource(tenant: CippTenant): Source {
+  return { kind: "cipp", list: (version, path, query) => cippGraph(tenant.id, version, path.replace(/^\//, ""), query) };
+}
+
+/** Usage reports list every person in the tenant, so they are read once per tenant every half hour. */
+const reportCache = new Map<string, { at: number; rows: Promise<Rows> }>();
+function report(source: Source, tenantId: string, name: string): Promise<Rows> {
+  const key = `${tenantId}|${name}`;
+  const hit = reportCache.get(key);
+  if (hit && Date.now() - hit.at < 1_800_000) return hit.rows;
+  const rows = source.list("beta", `/reports/${name}(period='D30')`, { $format: "application/json" });
+  reportCache.set(key, { at: Date.now(), rows });
+  rows.catch(() => reportCache.delete(key));
+  return rows;
+}
+
+/** Test hook. */
+export function resetProfileCache(): void {
+  reportCache.clear();
 }
 
 const DEVICE_FIELDS =
   "operatingSystem,osVersion,model,manufacturer,physicalMemoryInBytes,totalStorageSpaceInBytes,freeStorageSpaceInBytes,processorArchitecture,lastSyncDateTime,deviceType";
 
-/**
- * Everything NOIT can tell about this person, or null when nothing could be
- * read at all (for example, the app is not consented in their tenant).
- */
-export async function readKnownProfile(tenantId: string, userId: string): Promise<KnownProfile | null> {
+async function readWith(source: Source, tenantId: string, userId: string, tenant: CippTenant | null): Promise<KnownProfile | null> {
   const user = encodeURIComponent(userId);
   const gaps: string[] = [];
+  const miss = (what: string) => () => {
+    gaps.push(what);
+    return null;
+  };
   const [person, licenses, devices] = await Promise.all([
-    graph<{ jobTitle?: string; department?: string }>(tenantId, "v1.0", `/users/${user}?$select=jobTitle,department`).catch(() => {
-      gaps.push("job title");
-      return null;
-    }),
-    graph<{ value: Array<{ skuPartNumber?: string }> }>(tenantId, "v1.0", `/users/${user}/licenseDetails?$select=skuPartNumber`).catch(() => {
-      gaps.push("licenses");
-      return null;
-    }),
+    source.list("v1.0", `/users/${user}`, { $select: "jobTitle,department,userPrincipalName" }).then((r) => r[0] ?? null).catch(miss("job title")),
+    source.list("v1.0", `/users/${user}/licenseDetails`).catch(miss("licenses")),
     // $select on this list returns 400 (verified 2026-12-18), so the ids come back whole and detail is read per device.
-    graph<{ value: RawDevice[] }>(tenantId, "v1.0", `/users/${user}/managedDevices`).catch(() => {
-      gaps.push("devices");
-      return null;
-    }),
+    source.list("v1.0", `/users/${user}/managedDevices`).catch(miss("devices")),
   ]);
   if (!person && !licenses && !devices) return null;
 
-  const recent = (devices?.value ?? [])
+  const recent = ((devices ?? []) as RawDevice[])
     .filter((d) => d.id)
     .sort((a, b) => (b.lastSyncDateTime ?? "").localeCompare(a.lastSyncDateTime ?? ""))
     .slice(0, MAX_DEVICES);
-  const detail = await Promise.all(
-    recent.map(async (d) => {
-      const id = encodeURIComponent(d.id!);
-      const [full, apps] = await Promise.all([
-        graph<RawDevice>(tenantId, "beta", `/deviceManagement/managedDevices/${id}?$select=${DEVICE_FIELDS}`).catch(() => null),
-        graph<{ value: Array<{ displayName?: string }> }>(tenantId, "beta", `/deviceManagement/managedDevices/${id}/detectedApps?$select=displayName&$top=500`).catch(
-          () => null
-        ),
-      ]);
-      return { device: readDevice(full ?? d), apps: apps ? apps.value.map((a) => a.displayName ?? "") : null };
-    })
-  );
+  const upn = String(person?.userPrincipalName ?? "");
+  const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000);
+  const [detail, email, sharePoint, oneDrive, correspondents] = await Promise.all([
+    Promise.all(
+      recent.map(async (d) => {
+        const id = encodeURIComponent(d.id!);
+        const [full, apps] = await Promise.all([
+          source.list("beta", `/deviceManagement/managedDevices/${id}`, { $select: DEVICE_FIELDS }).then((r) => (r[0] as RawDevice) ?? null).catch(() => null),
+          source.list("beta", `/deviceManagement/managedDevices/${id}/detectedApps`, { $select: "displayName", $top: "500" }).catch(() => null),
+        ]);
+        return { device: readDevice(full ?? d), apps: apps ? apps.map((a) => String(a.displayName ?? "")) : null };
+      })
+    ),
+    // Usage reports and the message trace need rights only CIPP holds.
+    source.kind === "cipp" && upn ? report(source, tenantId, "getEmailActivityUserDetail").then((r) => readEmailActivity(reportRow(r, upn))).catch(() => null) : null,
+    source.kind === "cipp" && upn ? report(source, tenantId, "getSharePointActivityUserDetail").then((r) => reportRow(r, upn)).catch(() => null) : null,
+    source.kind === "cipp" && upn ? report(source, tenantId, "getOneDriveActivityUserDetail").then((r) => reportRow(r, upn)).catch(() => null) : null,
+    source.kind === "cipp" && upn && tenant
+      ? Promise.all([
+          cippExo(tenant.domain || tenant.id, "Get-MessageTraceV2", {
+            SenderAddress: upn,
+            StartDate: tenDaysAgo.toISOString(),
+            EndDate: new Date().toISOString(),
+            ResultSize: 5000,
+          }),
+          source.list("v1.0", "/domains", { $select: "id" }),
+        ])
+          .then(([trace, domains]) => readCorrespondents(trace, [...domains.map((d) => String(d.id ?? "")), upn.split("@")[1] ?? ""]))
+          .catch(() => null)
+      : null,
+  ]);
   if (recent.length && detail.some((d) => d.apps === null)) gaps.push("installed software");
-  const lic = readLicenses((licenses?.value ?? []).map((l) => l.skuPartNumber ?? "").filter(Boolean));
+  if (!email) gaps.push("email activity");
+  if (!correspondents) gaps.push("who they email");
+  if (!sharePoint && !oneDrive) gaps.push("file activity");
+  const lic = readLicenses((licenses ?? []).map((l) => String(l.skuPartNumber ?? "")).filter(Boolean));
   return {
     readAt: new Date().toISOString(),
+    source: source.kind,
     jobTitle: text(person?.jobTitle, 80),
     department: text(person?.department, 80),
     ...lic,
     devices: detail.map((d) => d.device),
     ...readApps(detail.flatMap((d) => d.apps ?? [])),
+    email,
+    correspondents,
+    files: readFileActivity(sharePoint, oneDrive),
     gaps,
   };
+}
+
+/**
+ * Everything NOIT can tell about this person, or null when nothing could be
+ * read at all. CIPP first for any tenant it manages; the KreweConnect app for
+ * NOIT's own tenant, or when CIPP is not set up or cannot answer.
+ */
+export async function readKnownProfile(tenantId: string, userId: string): Promise<KnownProfile | null> {
+  const tenant = await cippTenant(tenantId).catch(() => null);
+  if (tenant) {
+    const viaCipp = await readWith(cippSource(tenant), tenantId, userId, tenant).catch(() => null);
+    if (viaCipp) return viaCipp;
+  }
+  return readWith(appSource(tenantId), tenantId, userId, null).catch(() => null);
 }
 
 /** The profile in plain lines for the advisor model: no names, no device names, no ids. */
@@ -261,5 +419,8 @@ export function describeProfile(p: KnownProfile): string {
   }
   if (p.aiApps.length) lines.push(`AI apps already installed: ${p.aiApps.join(", ")}`);
   if (p.businessApps.length) lines.push(`Notable software installed: ${p.businessApps.join(", ")}`);
+  if (p.email) lines.push(`Email, last 30 days: ${p.email.sent} sent, ${p.email.received} received, ${p.email.read} read`);
+  if (p.correspondents) lines.push(`Of the people they emailed in the last 10 days, ${p.correspondents.externalShare}% were outside the company`);
+  if (p.files) lines.push(`Files, last 30 days: ${p.files.sharePointFiles} SharePoint files and ${p.files.oneDriveFiles} OneDrive files viewed or edited, ${p.files.syncedFiles} synced to their computer`);
   return lines.join("\n");
 }

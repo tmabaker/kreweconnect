@@ -187,10 +187,40 @@ describe("KreweAIM Advisor", () => {
       expect(regulated.known!.notes.join(" ")).toMatch(/server NOIT Group sets up for your company, not on your computer/);
     });
 
+    it("reads email and file habits from CIPP into the advice", () => {
+      const busy = profile({
+        source: "cipp",
+        email: { sent: 640, received: 3100, read: 2900 },
+        correspondents: { messages: 120, externalShare: 68, topDomains: [{ domain: "lender.example", messages: 40 }, { domain: "title.example", messages: 22 }] },
+        files: { sharePointFiles: 85, oneDriveFiles: 30, syncedFiles: 12, sharedExternally: 3 },
+      });
+      const r = recommend(base, busy);
+      const notes = r.known!.notes.join(" ");
+      expect(r.known!.facts).toContain("Email in the last 30 days: 640 sent, 3,100 received");
+      expect(r.known!.facts).toContain("Of the people you emailed in the last 10 days, 68% work outside your company, most often at lender.example and title.example");
+      expect(r.known!.facts).toContain("Files in the last 30 days: 85 in SharePoint and 30 in OneDrive");
+      expect(notes).toMatch(/Copilot in Outlook drafts replies/);
+      expect(notes).toMatch(/outside your company\. Their details belong only in a company business AI account/);
+      expect(notes).toMatch(/checks that nothing is shared more widely/);
+      expect(notes).toMatch(/Let NOIT Group connect any AI tool to your files/);
+      const plain = recommend(base, profile());
+      const copilot = (x: typeof r) => x.scored.find((s) => s.key === "m365_copilot")!;
+      expect(copilot(r).score).toBeGreaterThan(copilot(plain).score);
+      expect(copilot(r).reasons.join(" ")).toMatch(/a lot of email and company files/);
+
+      const quiet = recommend(base, profile({ email: { sent: 20, received: 90, read: 80 }, correspondents: { messages: 4, externalShare: 90, topDomains: [] }, files: { sharePointFiles: 2, oneDriveFiles: 1, syncedFiles: 0, sharedExternally: 0 } }));
+      expect(quiet.known!.notes).toEqual([]);
+      expect(copilot(quiet).score).toBe(copilot(plain).score);
+    });
+
     it("says nothing about hardware it does not know, and follows the writing rules", () => {
       expect(recommend(base, profile({ devices: [] })).known!.notes).toEqual([]);
       expect(recommend(base).known).toBeNull();
-      const all = recommend(base, profile({ copilotLicense: true, desktopOffice: false, aiApps: ["Claude", "ChatGPT", "LM Studio"], devices: [device({ release: "Windows 10", memoryGb: 4, freeGb: 2, arch: "ARM64" })] }));
+      const all = recommend(base, profile({
+        copilotLicense: true, desktopOffice: false, aiApps: ["Claude", "ChatGPT", "LM Studio"], devices: [device({ release: "Windows 10", memoryGb: 4, freeGb: 2, arch: "ARM64" })],
+        email: { sent: 900, received: 4000, read: 3000 }, correspondents: { messages: 50, externalShare: 80, topDomains: [{ domain: "a.example", messages: 9 }] },
+        files: { sharePointFiles: 300, oneDriveFiles: 90, syncedFiles: 10, sharedExternally: 4 },
+      }));
       for (const text of [...all.known!.notes, ...all.known!.facts]) {
         expect(text, text).not.toMatch(/\s[-\u2013\u2014]\s|\u2014|\u2013/);
         for (const sentence of text.split(/(?<=[.!?])\s+/)) expect(sentence, sentence).not.toMatch(/^(And|But|Or|So|Yet|Nor|For)\b/);

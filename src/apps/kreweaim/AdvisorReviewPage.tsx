@@ -58,7 +58,7 @@ function answerLabel(id: string, value: string | string[]): string {
 
 function csv(rows: AdvisorSummary[], tenants: Record<string, string>): string {
   const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const head = ["started", "company", "person", "answered", "finished", "start_here", "questions", "replies_helped", "replies_not_helpful", "overall_helped", "sent_to_noit", "prospect_name", "prospect_company", "prospect_email"];
+  const head = ["started", "company", "person", "answered", "finished", "start_here", "questions", "replies_helped", "replies_not_helpful", "overall_helped", "sent_to_noit", "emailed", "prospect_name", "prospect_company", "prospect_email"];
   const lines = rows.map((r) =>
     [
       r.startedAt,
@@ -72,6 +72,7 @@ function csv(rows: AdvisorSummary[], tenants: Record<string, string>): string {
       r.unhelpfulReplies,
       r.rating === null ? "" : r.rating,
       r.sentToNoit,
+      !!r.emailed,
       r.lead?.name,
       r.lead?.company,
       r.lead?.email,
@@ -271,6 +272,11 @@ export function AdvisorReviewPage() {
                               Sent to NOIT
                             </Badge>
                           )}
+                          {r.emailed && (
+                            <Badge appearance="tint" color="informative" style={{ marginLeft: 6 }}>
+                              Emailed
+                            </Badge>
+                          )}
                         </TableCell>
                         <TableCell>{r.startHere.map(optionName).join(" + ")}</TableCell>
                         <TableCell>{r.questions || ""}</TableCell>
@@ -301,7 +307,11 @@ export function AdvisorReviewPage() {
                   <Text className={styles.muted}>
                     Started {when(open.session.startedAt)}, last activity {when(open.session.updatedAt)}
                     {open.session.completedAt ? `, finished ${when(open.session.completedAt)}` : ", not finished"}
-                    {open.session.sentToNoitAt ? `, sent to NOIT ${when(open.session.sentToNoitAt)}` : ""}.
+                    {open.session.sentToNoitAt ? `, sent to NOIT ${when(open.session.sentToNoitAt)}` : ""}
+                    {open.session.emails?.length
+                      ? `, emailed to ${open.session.emails.map((m) => `${m.to} ${when(m.at)}`).join(" and ")}`
+                      : ""}
+                    .
                   </Text>
 
                   {open.session.lead && (
@@ -346,7 +356,9 @@ export function AdvisorReviewPage() {
 
                   {open.session.known && (
                     <>
-                      <Text weight="semibold">What NOIT knew</Text>
+                      <Text weight="semibold">
+                        What NOIT knew{open.session.known.source === "cipp" ? " (read through CIPP)" : ""}
+                      </Text>
                       {(() => {
                         const fit = knownFit(open.session.known, recommend(open.session.answers as Answers, open.session.known).path);
                         return (

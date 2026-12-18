@@ -20,14 +20,12 @@ import { callClaudeWithModel, tidy } from "./kreweaimCoach";
 import { container, read } from "./kreweaimLearner";
 import { describeSecrets, redactSecrets, type SecretKind } from "./secretGuard";
 import { describeProfile, type KnownProfile } from "./advisorProfile";
+import { mailConfigured } from "./advisorMail";
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_RE = /^\d{8}T\d{6}Z-[0-9a-f]{12}$/;
 
-/** Typed questions per session, so the advisor stays an advisor and not open chat. */
-export const MAX_ADVISOR_TURNS = 20;
-/** Typed questions per public session: enough to decide, not an open chat line on NOIT's bill. */
-export const MAX_PUBLIC_TURNS = 8;
+// No limit on questions per session (Tammy, 2026-12-18). The model sees the last 12 turns.
 export const MAX_ADVISOR_MESSAGE = 1000;
 const MAX_EVENTS = 1000;
 const MAX_NOTE = 1000;
@@ -52,7 +50,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 
 export interface AdvisorEvent {
   at: string;
-  type: EventType | "asked" | "rated" | "secret_blocked" | "lead_saved";
+  type: EventType | "asked" | "rated" | "secret_blocked" | "lead_saved" | "emailed";
   detail?: string;
 }
 
@@ -90,6 +88,8 @@ export interface AdvisorSession {
   known?: KnownProfile | null;
   /** Public advisor only: the contact details a prospect chose to leave for NOIT. */
   lead?: AdvisorLead | null;
+  /** Each time the person had the conversation emailed to them. */
+  emails?: Array<{ to: string; at: string }>;
 }
 
 export interface AdvisorLead {
@@ -271,11 +271,12 @@ export function publicSession(s: AdvisorSession) {
     sentToNoitAt: s.sentToNoitAt,
     known: s.known ?? null,
     leadSaved: !!s.lead,
-    turnsLeft: Math.max(0, maxTurns(s) - s.thread.filter((t) => t.from === "you").length),
+    canEmail: mailConfigured(),
+    emailedTo: s.emails?.length ? s.emails[s.emails.length - 1].to : null,
   };
 }
 
-export const maxTurns = (s: AdvisorSession) => (s.tenantId === PUBLIC_TENANT ? MAX_PUBLIC_TURNS : MAX_ADVISOR_TURNS);
+
 
 // ─── Typed questions ─────────────────────────────────────────────
 
@@ -313,6 +314,7 @@ export const ADVISOR_GUIDANCE = [
   "- Private models run on servers NOIT Group sets up for the company, never on a person's laptop.",
   "- If ChatGPT, Claude or another AI app is already installed, remind them to use it only signed in with a company business account.",
   "- If they already hold a Microsoft 365 Copilot license, say so: it is already paid for, and the place to start.",
+  "- Use their email and file activity when it is included. Heavy email points to help drafting, summarizing and following up in Outlook. Heavy SharePoint or OneDrive file work points to Microsoft 365 Copilot, which draws on those files, and to NOIT's file sharing check before rollout. When much of their email goes outside the company, remind them that client details belong only in business accounts.",
   "",
   "How you write: warm, plain and confident, like a trusted local advisor. Under 180 words. Short paragraphs or '- ' bullets, **bold** sparingly. End with one concrete next step.",
   "Write without dashes as punctuation, and never start a sentence with And, But, Or, So, Yet, Nor or For.",
@@ -399,6 +401,7 @@ export interface SessionSummary {
   unhelpfulReplies: number;
   rating: boolean | null;
   sentToNoit: boolean;
+  emailed: boolean;
   /** Public advisor: the prospect's company and email, when they left them. */
   lead: { name: string; company: string; email: string } | null;
 }
@@ -419,6 +422,7 @@ export function summarize(s: AdvisorSession): SessionSummary {
     unhelpfulReplies: s.thread.filter((t) => t.rating === "not_helpful").length,
     rating: s.rating ? s.rating.helped : null,
     sentToNoit: !!s.sentToNoitAt,
+    emailed: !!s.emails?.length,
     lead: s.lead ? { name: s.lead.name, company: s.lead.company, email: s.lead.email } : null,
   };
 }

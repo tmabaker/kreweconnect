@@ -123,10 +123,16 @@ export function useAdvisorActivity(answers: Answers, client: AdvisorClient = mem
     if (idRef.current) setSession(await api.rate(idRef.current, helped, note));
   }, []);
 
+  const emailMe = useCallback(async (to?: string) => {
+    if (!idRef.current) throw new Error("Emailing is not available right now. Try reloading the page.");
+    await flush();
+    setSession(await api.email(idRef.current, to));
+  }, [flush]);
+
   /** Replace the session with a newer copy the page got another way (the public contact form). */
   const replace = useCallback((view: AdvisorSessionView) => setSession(view), []);
 
-  return { session, ready, canAsk: !!session, log, ask, rateReply, rate, replace };
+  return { session, ready, canAsk: !!session, asksForAddress: api.asksForAddress, log, ask, rateReply, rate, emailMe, replace };
 }
 
 export type AdvisorActivity = ReturnType<typeof useAdvisorActivity>;

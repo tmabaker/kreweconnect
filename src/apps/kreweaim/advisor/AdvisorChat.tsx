@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
-import { makeStyles, tokens, Text, Title3, Button, Textarea, Spinner, MessageBar, MessageBarBody } from "@fluentui/react-components";
-import { Send24Regular, ThumbLike20Regular, ThumbLike20Filled, ThumbDislike20Regular, ThumbDislike20Filled } from "@fluentui/react-icons";
+import { makeStyles, tokens, Text, Title3, Button, Textarea, Input, Spinner, MessageBar, MessageBarBody } from "@fluentui/react-components";
+import { Send24Regular, Mail24Regular, ThumbLike20Regular, ThumbLike20Filled, ThumbDislike20Regular, ThumbDislike20Filled } from "@fluentui/react-icons";
 import { isDemoMode } from "../../../shared/auth/demoMode";
 import type { AdvisorActivity } from "./useAdvisorActivity";
 import { describeSecrets, findSecrets, redactSecrets } from "./secretGuard";
@@ -78,7 +78,28 @@ export function AdvisorChat({ activity, title = "Ask the advisor" }: { activity:
   const [error, setError] = useState<string | null>(null);
   const thread = activity.session?.thread ?? [];
   const secrets = findSecrets(message);
-  const turnsLeft = activity.session?.turnsLeft ?? 0;
+  const [mailTo, setMailTo] = useState("");
+  const [mailing, setMailing] = useState(false);
+  const [mailNote, setMailNote] = useState<{ intent: "success" | "error"; text: string } | null>(null);
+  const canEmail = !!activity.session?.canEmail && thread.length > 0;
+
+  const emailMe = async () => {
+    const to = mailTo.trim();
+    if (activity.asksForAddress && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      setMailNote({ intent: "error", text: "Add an email address we can send it to." });
+      return;
+    }
+    setMailing(true);
+    setMailNote(null);
+    try {
+      await activity.emailMe(activity.asksForAddress ? to : undefined);
+      setMailNote({ intent: "success", text: activity.asksForAddress ? `Sent to ${to}.` : "Sent to your work email." });
+    } catch (e) {
+      setMailNote({ intent: "error", text: (e as { message?: string })?.message || "The email could not be sent just now. Try again." });
+    } finally {
+      setMailing(false);
+    }
+  };
 
   const send = async (text: string) => {
     const question = text.trim();
@@ -158,43 +179,52 @@ export function AdvisorChat({ activity, title = "Ask the advisor" }: { activity:
               <MessageBarBody>{error}</MessageBarBody>
             </MessageBar>
           )}
-          {turnsLeft > 0 ? (
-            <>
-              {secrets.length > 0 && (
-                <MessageBar intent="warning">
-                  <MessageBarBody>
-                    This looks like it includes {describeSecrets(secrets)}. Take it out before you ask: never share
-                    passwords, keys or codes with any AI chat. If it is real, change it today.{" "}
-                    <Button size="small" appearance="transparent" onClick={() => setMessage(redactSecrets(message).text)}>
-                      Remove it for me
-                    </Button>
-                  </MessageBarBody>
-                </MessageBar>
-              )}
-              <Textarea
-                value={message}
-                maxLength={1000}
-                resize="vertical"
-                placeholder="For example: we are a 20 person title company on Microsoft 365. Where should we start?"
-                onChange={(_, d) => setMessage(d.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send(message);
-                }}
-              />
-              <div className={styles.row}>
-                <Button appearance="primary" icon={<Send24Regular />} disabled={busy || !message.trim() || secrets.length > 0} onClick={() => void send(message)}>
-                  Ask
+          {secrets.length > 0 && (
+            <MessageBar intent="warning">
+              <MessageBarBody>
+                This looks like it includes {describeSecrets(secrets)}. Take it out before you ask: never share
+                passwords, keys or codes with any AI chat. If it is real, change it today.{" "}
+                <Button size="small" appearance="transparent" onClick={() => setMessage(redactSecrets(message).text)}>
+                  Remove it for me
                 </Button>
-                <Text size={200} className={styles.muted} style={{ display: "inline" }}>
-                  {turnsLeft} question{turnsLeft === 1 ? "" : "s"} left in this session
-                </Text>
-              </div>
-            </>
-          ) : (
-            <Text className={styles.muted}>
-              You have reached this session's question limit. Start over for a fresh one, or send your summary to NOIT
-              Group to keep talking.
-            </Text>
+              </MessageBarBody>
+            </MessageBar>
+          )}
+          <Textarea
+            value={message}
+            maxLength={1000}
+            resize="vertical"
+            placeholder="For example: we are a 20 person title company on Microsoft 365. Where should we start?"
+            onChange={(_, d) => setMessage(d.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send(message);
+            }}
+          />
+          <div className={styles.row}>
+            <Button appearance="primary" icon={<Send24Regular />} disabled={busy || !message.trim() || secrets.length > 0} onClick={() => void send(message)}>
+              Ask
+            </Button>
+          </div>
+          {canEmail && (
+            <div className={styles.row}>
+              {activity.asksForAddress && (
+                <Input
+                  type="email"
+                  aria-label="Your email address"
+                  placeholder="you@company.com"
+                  value={mailTo}
+                  onChange={(_, d) => setMailTo(d.value)}
+                />
+              )}
+              <Button icon={<Mail24Regular />} disabled={mailing} onClick={() => void emailMe()}>
+                {mailing ? "Sending..." : activity.asksForAddress ? "Email me this conversation" : "Email this conversation to me"}
+              </Button>
+            </div>
+          )}
+          {mailNote && (
+            <MessageBar intent={mailNote.intent}>
+              <MessageBarBody>{mailNote.text}</MessageBarBody>
+            </MessageBar>
           )}
         </>
       )}
