@@ -1,5 +1,5 @@
 import { CompactArea } from "./shared/components/CompactArea";
-import { lazy } from "react";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import {
   FluentProvider,
@@ -75,6 +75,15 @@ const MyWorkPage = lazy(() =>
 const KreweAimPage = lazy(() =>
   import("./apps/kreweaim/KreweAimPage").then((m) => ({ default: m.KreweAimPage }))
 );
+const AdvisorReviewPage = lazy(() =>
+  import("./apps/kreweaim/AdvisorReviewPage").then((m) => ({ default: m.AdvisorReviewPage }))
+);
+const AiAdvisorPage = lazy(() =>
+  import("./apps/kreweaim/AiAdvisorPage").then((m) => ({ default: m.AiAdvisorPage }))
+);
+const PublicAdvisorPage = lazy(() =>
+  import("./apps/kreweaim/PublicAdvisorPage").then((m) => ({ default: m.PublicAdvisorPage }))
+);
 const KreweBenchmarkPage = lazy(() =>
   import("./apps/krewebenchmark/KreweBenchmarkPage").then((m) => ({ default: m.KreweBenchmarkPage }))
 );
@@ -101,7 +110,23 @@ function GovernanceHome() {
   );
 }
 
+/** The one page anyone can open without signing in: the public "Find the right AI" advisor. */
+const PUBLIC_ADVISOR_PATH = /^\/app\/ai-advisor\/?$/;
+
 function App() {
+  if (PUBLIC_ADVISOR_PATH.test(window.location.pathname)) {
+    return (
+      <FluentProvider theme={theme} style={{ minHeight: "100vh" }}>
+        <ErrorBoundary>
+          <BrowserRouter basename="/app">
+            <Suspense fallback={null}>
+              <PublicAdvisorPage />
+            </Suspense>
+          </BrowserRouter>
+        </ErrorBoundary>
+      </FluentProvider>
+    );
+  }
   return (
     <FluentProvider theme={theme} style={{ height: "100vh" }}>
       <ErrorBoundary>
@@ -147,6 +172,10 @@ function App() {
                 <Route path="/kreweworks" element={<KreweWorksPage />} />
                 {/* KreweAIM — client-reachable; members are scoped to the caller. */}
                 <Route path="/kreweaim" element={<KreweAimPage />} />
+                {/* The KreweAIM Advisor: open to every signed-in person; runs in the browser and stores nothing. */}
+                <Route path="/kreweaim/advisor" element={<AiAdvisorPage />} />
+                {/* Advisor activity across every company: NOIT staff only (the API refuses anyone else too). */}
+                <Route path="/kreweaim/advisor/review" element={<MspAdminRoute area="Advisor activity"><AdvisorReviewPage /></MspAdminRoute>} />
                 {/* KreweBenchmark — client-reachable by invitation only; the API decides from the caller's token. */}
                 <Route path="/krewebenchmark" element={<KreweBenchmarkPage />} />
               </Route>

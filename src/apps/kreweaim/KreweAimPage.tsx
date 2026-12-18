@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   makeStyles,
   tokens,
@@ -24,6 +25,7 @@ import {
   Chat24Regular,
   ArrowSync24Regular,
   Send24Regular,
+  CompassNorthwest24Regular,
 } from "@fluentui/react-icons";
 import { isDemoMode } from "../../shared/auth/demoMode";
 import { Fleur } from "../../shared/components/AimMark";
@@ -148,6 +150,7 @@ function LessonText({ text }: { text: string }) {
 /** KreweAIM (AI Mastery): the signed-in person's own program, and only theirs. */
 export function KreweAimPage() {
   const styles = useStyles();
+  const navigate = useNavigate();
   const [me, setMe] = useState<AimMe | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -229,6 +232,25 @@ export function KreweAimPage() {
     </Card>
   );
 
+  // The advisor is open to everyone: the place to start before a company has chosen its AI.
+  const advisorCard = (
+    <Card>
+      <div className={styles.row} style={{ justifyContent: "space-between" }}>
+        <div>
+          <Text weight="semibold" size={400} style={{ display: "block" }}>
+            Not sure which AI is right for you?
+          </Text>
+          <Text size={300} className={styles.muted}>
+            Ten quick questions about your work lead to the AI platforms that fit it, and whether a personal or business plan makes sense.
+          </Text>
+        </div>
+        <Button appearance="primary" icon={<CompassNorthwest24Regular />} onClick={() => navigate("/kreweaim/advisor")}>
+          Find the right AI
+        </Button>
+      </div>
+    </Card>
+  );
+
   const errorBar = error && (
     <MessageBar intent="error">
       <MessageBarBody>{error}</MessageBarBody>
@@ -239,6 +261,7 @@ export function KreweAimPage() {
     return (
       <div className={styles.page}>
         {header}
+        {advisorCard}
         <NotProvisionedNotice module="kreweaim" title="" />
       </div>
     );

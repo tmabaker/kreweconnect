@@ -12,6 +12,11 @@
     "VSAX_API_KEY": "<VSA X API key>",
     "VSAX_API_SECRET": "<VSA X API secret — never commit>",
     "GEAUX_PHONE_VENDORS": "<JSON vendor routing; values in the private device connector config>",
-    "KREWEWORKS_SERVICE_KEY": "<same value as PORTAL_SERVICE_KEY on the client portal — never commit>"
+    "KREWEWORKS_SERVICE_KEY": "<same value as PORTAL_SERVICE_KEY on the client portal — never commit>",
+    "CIPP_API_URL": "<CIPP-API function app URL, not the CIPP web front end>",
+    "CIPP_CLIENT_ID": "<read-only CIPP API client id>",
+    "CIPP_CLIENT_SECRET": "<its secret — never commit>",
+    "CIPP_SCOPE": "api://<CIPP-API app id>/.default",
+    "KREWEAIM_ADVISOR_MAIL_FROM": "<NOIT mailbox the advisor emails conversations from>"
   }
 }

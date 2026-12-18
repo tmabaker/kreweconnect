@@ -10,6 +10,7 @@ import "./functions/contracts";
 import "./functions/kreweworks";
 import "./functions/myWork";
 import "./functions/kreweaim";
+import "./functions/kreweaimAdvisor";
 import "./functions/krewebenchmark";
 import "./functions/modules";
 import "./functions/endpoints";
