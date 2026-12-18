@@ -34,6 +34,7 @@ import {
   LockClosed16Regular,
   TaskListLtr24Regular,
   CompassNorthwest24Regular,
+  DataHistogram24Regular,
 } from "@fluentui/react-icons";
 import { TenantSwitcher } from "../../components/TenantSwitcher";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -186,6 +187,8 @@ const navItems = [
   { path: "/kreweaim", label: "AI Mastery", icon: <FleurIcon />, section: "KreweAIM", module: "kreweaim" },
   // The advisor is open to everyone, enrolled or not: "what kind of AI is right for us?"
   { path: "/kreweaim/advisor", label: "Find the Right AI", icon: <CompassNorthwest24Regular />, section: null, indent: true },
+  // Every advisor session across every company, for NOIT to review and improve the service.
+  { path: "/kreweaim/advisor/review", label: "Advisor Activity", icon: <DataHistogram24Regular />, section: null, indent: true, mspOnly: true },
   // KreweBenchmark: shown to everyone; opens for clients NOIT has invited.
   { path: "/krewebenchmark", label: "True Cost", icon: <BenchmarkIcon />, section: "KreweBenchmark", module: "krewebenchmark" },
   { path: "/kreweconnect/directory", label: "Directory", icon: <People24Regular />, section: "KreweConnect" },
@@ -301,8 +304,8 @@ export function AppShell() {
             const isActive =
               item.path === "/kreweconnect"
                 ? location.pathname.replace(/\/$/, "") === "/kreweconnect"
-                : item.path === "/kreweaim"
-                  ? location.pathname.replace(/\/$/, "") === "/kreweaim"
+                : item.path === "/kreweaim" || item.path === "/kreweaim/advisor"
+                  ? location.pathname.replace(/\/$/, "") === item.path
                 : item.path === "/krewereview"
                   ? location.pathname === "/krewereview"
                   : item.path === "/krewegovernance"

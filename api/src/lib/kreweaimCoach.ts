@@ -353,7 +353,8 @@ async function callClaude(system: string, user: string, schema: Record<string, u
   return (await callClaudeWithModel(system, user, schema)).text;
 }
 
-async function callClaudeWithModel(system: string, user: string, schema: Record<string, unknown>): Promise<{ text: string; model: string }> {
+/** One structured Claude call through the coach's client, budget and error mapping. */
+export async function callClaudeWithModel(system: string, user: string, schema: Record<string, unknown>): Promise<{ text: string; model: string }> {
   if (!coachConfigured()) throw new ServiceUnavailableError("KreweAIM coaching is not set up yet.");
   const client = new Anthropic({ timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 });
   let response: Anthropic.Beta.BetaMessage;
@@ -383,7 +384,7 @@ async function callClaudeWithModel(system: string, user: string, schema: Record<
     throw err;
   }
   if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
-    throw new ServiceUnavailableError("That lesson could not be written. Try again.");
+    throw new ServiceUnavailableError("That could not be written. Try again.");
   }
   const text = response.content.map((b) => (b.type === "text" ? b.text : "")).join("");
   try {

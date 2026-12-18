@@ -1,0 +1,226 @@
+// KreweAIM Advisor routes end to end against Azurite (local Blob storage).
+// Auth and the Claude call are stubbed; storage, isolation, the activity log
+// and the route wiring are real.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const net = require("node:net");
+const Module = require("node:module");
+
+const MSP = "11111111-1111-4111-8111-111111111111";
+const ACME = "22222222-2222-4222-8222-222222222222";
+const OTHER = "33333333-3333-4333-8333-333333333333";
+
+process.env.MSP_TENANT_ID = MSP;
+process.env.CLIENT_TENANTS = JSON.stringify([{ id: ACME, name: "Acme Homes" }, { id: OTHER, name: "Other Co" }]);
+process.env.NO_PROXY = "127.0.0.1,localhost";
+process.env.no_proxy = "127.0.0.1,localhost";
+process.env.ANTHROPIC_API_KEY = "test-key";
+
+const routes = {};
+const realLoad = Module._load;
+Module._load = function (request) {
+  if (request === "@azure/functions") {
+    return { app: { http: (_name, opts) => { routes[opts.route] = opts; } } };
+  }
+  return realLoad.apply(this, arguments);
+};
+
+const auth = require("../dist/src/lib/authMiddleware.js");
+let currentCaller = null;
+auth.authenticate = async () => {
+  if (!currentCaller) throw new auth.AuthError("no caller");
+  return currentCaller;
+};
+const staff = { tenantId: MSP, isMspAdmin: true, canManageUsers: true, userObjectId: "aaaaaaaa-0000-4000-8000-000000000001", userPrincipalName: "tech@noit.test" };
+const pat = { tenantId: ACME, isMspAdmin: false, canManageUsers: false, userObjectId: "bbbbbbbb-0000-4000-8000-000000000002", userPrincipalName: "pat@acme.test" };
+const sam = { tenantId: ACME, isMspAdmin: false, canManageUsers: false, userObjectId: "cccccccc-0000-4000-8000-000000000003", userPrincipalName: "sam@acme.test" };
+
+// Stub the model: record what it was told, answer with a dash so tidy() is exercised.
+const coach = require("../dist/src/lib/kreweaimCoach.js");
+const asked = [];
+let failNext = false;
+coach.callClaudeWithModel = async (system, user) => {
+  asked.push({ system, user });
+  if (failNext) {
+    failNext = false;
+    const { ServiceUnavailableError } = require("../dist/src/lib/http.js");
+    throw new ServiceUnavailableError("KreweAIM coaching is busy. Try again shortly.");
+  }
+  return { text: JSON.stringify({ reply: "Start with Copilot Chat — it is already yours." }), model: "test-model" };
+};
+
+require("../dist/src/functions/kreweaimAdvisor.js");
+const advisor = require("../dist/src/lib/kreweaimAdvisor.js");
+
+function freePort() {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+const AZURITE = join(__dirname, "..", "..", "node_modules", ".bin", "azurite-blob");
+let azurite;
+let dataDir;
+test.before(async () => {
+  const port = await freePort();
+  dataDir = mkdtempSync(join(tmpdir(), "azurite-"));
+  azurite = spawn(AZURITE, ["--blobHost", "127.0.0.1", "--blobPort", String(port), "--location", dataDir, "--silent", "--skipApiVersionCheck"], {
+    stdio: "ignore",
+  });
+  process.env.KREWEAIM_STORAGE_CONNECTION =
+    "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;" +
+    "AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;" +
+    `BlobEndpoint=http://127.0.0.1:${port}/devstoreaccount1;`;
+  for (let i = 0; i < 50; i++) {
+    const ok = await new Promise((resolve) => {
+      const sock = net.connect(port, "127.0.0.1", () => { sock.end(); resolve(true); });
+      sock.on("error", () => resolve(false));
+    });
+    if (ok) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+});
+
+test.after(async () => {
+  if (azurite && azurite.exitCode === null) {
+    const exited = new Promise((resolve) => azurite.once("exit", resolve));
+    azurite.kill();
+    await exited;
+  }
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+async function call(route, { method = "POST", caller = pat, params = {}, body } = {}) {
+  currentCaller = caller;
+  const request = {
+    method,
+    params,
+    query: new URLSearchParams(),
+    headers: new Headers(),
+    json: async () => {
+      if (body === undefined) throw new Error("no body");
+      return body;
+    },
+  };
+  const res = await routes[route].handler(request, { error() {}, log() {} });
+  return { status: res.status ?? 200, body: res.jsonBody };
+}
+
+const S = "kreweaim/advisor/sessions";
+const one = (id) => ({ sessionId: id });
+let patSession;
+
+test("a session starts on open and logs every step, answer and the path shown", async () => {
+  const started = await call(S, { body: {} });
+  assert.equal(started.status, 201);
+  patSession = started.body.id;
+  assert.match(patSession, /^\d{8}T\d{6}Z-[0-9a-f]{12}$/);
+  assert.equal(started.body.turnsLeft, advisor.MAX_ADVISOR_TURNS);
+
+  const answers = { scope: "company", microsoft: "m365", tasks: ["write", "automate"] };
+  const result = { path: [{ label: "Start here", options: ["copilot_chat"] }], scores: { copilot_chat: 85.4 }, verdict: "business" };
+  const r = await call(`${S}/{sessionId}/events`, {
+    params: one(patSession),
+    body: {
+      events: [{ type: "answered", detail: "scope=company" }, { type: "completed" }, { type: "resource_click", detail: "https://openclaw.ai/" }, { type: "not_a_type" }],
+      answers,
+      result,
+    },
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.answers, answers);
+
+  const full = await advisor.readSession(ACME, patSession);
+  assert.deepEqual(full.session.events.map((e) => e.type), ["opened", "answered", "completed", "resource_click"]);
+  assert.ok(full.session.completedAt);
+  assert.equal(full.session.result.scores.copilot_chat, 85);
+  assert.equal(full.session.upn, "pat@acme.test");
+});
+
+test("typed questions are answered from NOIT guidance and the person's answers, and both sides are saved", async () => {
+  const r = await call(`${S}/{sessionId}/ask`, { params: one(patSession), body: { message: "Should I just buy ChatGPT Plus for myself?" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.thread.length, 2);
+  assert.equal(r.body.thread[0].text, "Should I just buy ChatGPT Plus for myself?");
+  assert.equal(r.body.thread[1].text, "Start with Copilot Chat, it is already yours.", "writing rules applied");
+  assert.equal(r.body.turnsLeft, advisor.MAX_ADVISOR_TURNS - 1);
+
+  const { system, user } = asked.at(-1);
+  assert.match(system, /Never recommend or excuse a personal subscription/);
+  assert.match(system, /NVIDIA NemoClaw/);
+  assert.match(user, /Email and files live in: m365/);
+  assert.doesNotMatch(user, /pat@acme\.test/, "the model never sees who is asking");
+
+  const full = await advisor.readSession(ACME, patSession);
+  assert.equal(full.session.thread[1].model, "test-model");
+});
+
+test("a question the advisor could not answer is still logged", async () => {
+  failNext = true;
+  const r = await call(`${S}/{sessionId}/ask`, { params: one(patSession), body: { message: "What about Grok?" } });
+  assert.equal(r.status, 503);
+  const full = await advisor.readSession(ACME, patSession);
+  const last = full.session.events.at(-1);
+  assert.equal(last.type, "asked");
+  assert.match(last.detail, /Not answered .*What about Grok\?/);
+  assert.equal(full.session.thread.length, 2, "no half answered turn in the thread");
+});
+
+test("questions are checked for length and empty text", async () => {
+  assert.equal((await call(`${S}/{sessionId}/ask`, { params: one(patSession), body: { message: "  " } })).status, 400);
+  assert.equal((await call(`${S}/{sessionId}/ask`, { params: one(patSession), body: { message: "x".repeat(1001) } })).status, 400);
+});
+
+test("replies and the whole session can be rated", async () => {
+  const reply = await call(`${S}/{sessionId}/rate`, { params: one(patSession), body: { turn: 1, rating: "helped" } });
+  assert.equal(reply.body.thread[1].rating, "helped");
+  assert.equal((await call(`${S}/{sessionId}/rate`, { params: one(patSession), body: { turn: 0, rating: "helped" } })).status, 400);
+  const overall = await call(`${S}/{sessionId}/rate`, { params: one(patSession), body: { helped: false, note: "Wanted prices." } });
+  assert.deepEqual([overall.body.rating.helped, overall.body.rating.note], [false, "Wanted prices."]);
+});
+
+test("a person can never open or write someone else's session", async () => {
+  assert.equal((await call(`${S}/{sessionId}`, { method: "GET", caller: sam, params: one(patSession) })).status, 404);
+  assert.equal((await call(`${S}/{sessionId}/events`, { caller: sam, params: one(patSession), body: { events: [] } })).status, 404);
+  assert.equal((await call(`${S}/{sessionId}/ask`, { caller: sam, params: one(patSession), body: { message: "hi" } })).status, 404);
+  assert.equal((await call(`${S}/{sessionId}`, { method: "GET", params: one("../../learners/x") })).status, 404);
+  assert.equal((await call(`${S}/{sessionId}`, { method: "GET", params: one(patSession) })).status, 200);
+});
+
+test("only NOIT staff can review activity, across every company", async () => {
+  await call(S, { caller: sam, body: { answers: { scope: "me" } } });
+  assert.equal((await call("kreweaim/advisor/review", { method: "GET", caller: pat })).status, 403);
+  assert.equal((await call("kreweaim/advisor/review/{sessionTenant}/{sessionId}", { method: "GET", caller: pat, params: { sessionTenant: ACME, sessionId: patSession } })).status, 403);
+
+  const list = await call("kreweaim/advisor/review", { method: "GET", caller: staff });
+  assert.equal(list.status, 200);
+  assert.equal(list.body.sessions.length, 2);
+  assert.equal(list.body.tenants[ACME], "Acme Homes");
+  const mine = list.body.sessions.find((s) => s.id === patSession);
+  assert.deepEqual(
+    { completed: mine.completed, questions: mine.questions, helped: mine.helpedReplies, rating: mine.rating, startHere: mine.startHere },
+    { completed: true, questions: 1, helped: 1, rating: false, startHere: ["copilot_chat"] }
+  );
+
+  const detail = await call("kreweaim/advisor/review/{sessionTenant}/{sessionId}", { method: "GET", caller: staff, params: { sessionTenant: ACME, sessionId: patSession } });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.tenantName, "Acme Homes");
+  assert.equal(detail.body.session.thread.length, 2);
+});
+
+test("sending to NOIT and starting over are recorded", async () => {
+  await call(`${S}/{sessionId}/events`, { params: one(patSession), body: { events: [{ type: "sent_to_noit" }, { type: "restart" }], answers: {} } });
+  const full = await advisor.readSession(ACME, patSession);
+  assert.ok(full.session.sentToNoitAt);
+  assert.equal(full.session.completedAt, null);
+  assert.equal(full.session.result, null);
+  assert.deepEqual(full.session.answers, {});
+});

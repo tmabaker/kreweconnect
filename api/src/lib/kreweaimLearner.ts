@@ -112,7 +112,8 @@ function connection(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return env.KREWEAIM_STORAGE_CONNECTION || env.CONTRACTS_STORAGE_CONNECTION || env.CDK_STORAGE_CONNECTION;
 }
 
-async function container(): Promise<ContainerClient> {
+/** The private KreweAIM container (learners and advisor sessions). */
+export async function container(): Promise<ContainerClient> {
   const conn = connection();
   if (!conn) throw new ServiceUnavailableError("KreweAIM storage is not configured.");
   if (!containerPromise) {
@@ -131,7 +132,8 @@ export function learnerPath(tenantId: string, userId: string, file: "profile" | 
   return `learners/${tenantId.toLowerCase()}/${userId.toLowerCase()}/${file}.json`;
 }
 
-async function read<T>(path: string): Promise<{ value: T; etag: string } | null> {
+/** A JSON blob and its ETag, or null when it does not exist. */
+export async function read<T>(path: string): Promise<{ value: T; etag: string } | null> {
   const blob = (await container()).getBlockBlobClient(path);
   try {
     // One request, so the ETag always belongs to the content that was read.

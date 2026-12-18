@@ -20,6 +20,7 @@ import {
   AccordionHeader,
   AccordionPanel,
   Link,
+  Textarea,
 } from "@fluentui/react-components";
 import {
   ArrowLeft24Regular,
@@ -29,6 +30,8 @@ import {
   Copy24Regular,
   Send24Regular,
   Open16Regular,
+  ThumbLike24Regular,
+  ThumbDislike24Regular,
 } from "@fluentui/react-icons";
 import { isDemoMode } from "../../shared/auth/demoMode";
 import { Fleur } from "../../shared/components/AimMark";
@@ -46,7 +49,11 @@ import {
   type OptionKey,
   type Question,
   type Scored,
+  type Recommendation,
 } from "./advisor/advisorModel";
+import { AdvisorChat } from "./advisor/AdvisorChat";
+import { useAdvisorActivity } from "./advisor/useAdvisorActivity";
+import type { AdvisorResultIn } from "../../services/advisorService";
 
 const STORAGE_KEY = "kc.aimAdvisor";
 
@@ -152,7 +159,7 @@ function QuestionCard({
   );
 }
 
-function OptionDetail({ s, showWhy = true }: { s: Scored; showWhy?: boolean }) {
+function OptionDetail({ s, showWhy = true, onResource }: { s: Scored; showWhy?: boolean; onResource?: (url: string) => void }) {
   const styles = useStyles();
   const o = OPTIONS[s.key];
   return (
@@ -194,7 +201,7 @@ function OptionDetail({ s, showWhy = true }: { s: Scored; showWhy?: boolean }) {
       )}
       <div className={styles.links}>
         {o.resources.map((r) => (
-          <Link key={r.url} href={r.url} target="_blank" rel="noopener noreferrer">
+          <Link key={r.url} href={r.url} target="_blank" rel="noopener noreferrer" onClick={() => onResource?.(r.url)}>
             {r.label} <Open16Regular style={{ verticalAlign: "middle" }} />
           </Link>
         ))}
@@ -203,11 +210,22 @@ function OptionDetail({ s, showWhy = true }: { s: Scored; showWhy?: boolean }) {
   );
 }
 
+/** The path as the activity log stores it. */
+function resultFor(r: Recommendation): AdvisorResultIn {
+  return {
+    path: r.path.map((p) => ({ label: p.label, options: p.options })),
+    scores: Object.fromEntries(r.scored.map((s) => [s.key, s.score])),
+    verdict: r.plan.verdict,
+  };
+}
+
+const answerText = (v: Answers[keyof Answers]) => (Array.isArray(v) ? v.join(",") : (v ?? ""));
+
 /**
  * KreweAIM Advisor: a short questionnaire that leads a person or a company to
- * the AI platforms that fit them, with the reasons shown. Open to everyone
- * signed in; answers stay in this browser tab unless they choose to send the
- * summary to NOIT.
+ * the AI platforms that fit them, with the reasons shown, and a place to type
+ * questions. Open to everyone signed in. Every session is saved so NOIT can
+ * review and improve the service (Tammy, 2026-12-18); the page says so.
  */
 export function AiAdvisorPage() {
   const styles = useStyles();
@@ -218,7 +236,10 @@ export function AiAdvisorPage() {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<"sent" | "waiting" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [helpedNote, setHelpedNote] = useState("");
+  const [helpedChoice, setHelpedChoice] = useState<boolean | null>(null);
   const isMsp = !isDemoMode && detectUserTenantContext().isMspAdmin;
+  const activity = useAdvisorActivity(answers);
 
   useEffect(() => {
     try {
@@ -242,7 +263,8 @@ export function AiAdvisorPage() {
         <Title2>Find the right AI</Title2>
         <Text size={300} className={styles.muted}>
           A KreweAIM Advisor. Ten quick questions about your work, then a path to the AI that fits it, with the reasons
-          shown. Nothing you answer is saved or shared unless you choose to send it.
+          shown. You can type your own questions at any point. NOIT Group saves your answers and questions to improve
+          this advisor.
         </Text>
       </div>
     </div>
@@ -260,7 +282,14 @@ export function AiAdvisorPage() {
             </Text>
             <QuestionCard q={q} answers={answers} onChange={setAnswers} />
             <div className={styles.row}>
-              <Button icon={<ArrowLeft24Regular />} disabled={step === 0} onClick={() => setStep((s) => s - 1)}>
+              <Button
+                icon={<ArrowLeft24Regular />}
+                disabled={step === 0}
+                onClick={() => {
+                  activity.log([{ type: "step", detail: `back to question ${step}` }]);
+                  setStep((s) => s - 1);
+                }}
+              >
                 Back
               </Button>
               <Button
@@ -268,22 +297,40 @@ export function AiAdvisorPage() {
                 icon={<ArrowRight24Regular />}
                 iconPosition="after"
                 disabled={!answered}
-                onClick={() => setStep((s) => s + 1)}
+                onClick={() => {
+                  const last = step === QUESTIONS.length - 1;
+                  activity.log(
+                    [{ type: "answered", detail: `${q.id}=${answerText(answers[q.id])}` }, ...(last ? [{ type: "completed" as const }] : [])],
+                    last ? { result: resultFor(result), now: true } : {}
+                  );
+                  setStep((s) => s + 1);
+                }}
               >
                 {step === QUESTIONS.length - 1 ? "See my path" : "Next"}
               </Button>
             </div>
           </div>
         </Card>
+        <Accordion collapsible>
+          <AccordionItem value="ask">
+            <AccordionHeader>Have a question? Ask it here</AccordionHeader>
+            <AccordionPanel>
+              <AdvisorChat activity={activity} title="" />
+            </AccordionPanel>
+          </AccordionItem>
+        </Accordion>
       </div>
     );
   }
 
   const byKey = Object.fromEntries(result.scored.map((s) => [s.key, s])) as Record<OptionKey, Scored>;
 
+  const onResource = (url: string) => activity.log([{ type: "resource_click", detail: url }], { now: true });
+
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(summaryText(answers, result));
+      activity.log([{ type: "copy_summary" }]);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
     } catch {
@@ -297,6 +344,7 @@ export function AiAdvisorPage() {
     try {
       const { created } = await requestModule("kreweaim", summaryText(answers, result));
       setSent(created ? "sent" : "waiting");
+      activity.log([{ type: "sent_to_noit", detail: created ? "new request" : "request already waiting" }], { now: true });
     } catch (e) {
       setError((e as { message?: string })?.message || "The request did not go through. Try again in a moment.");
     } finally {
@@ -332,7 +380,7 @@ export function AiAdvisorPage() {
               </div>
             </div>
             {p.options.map((k) => (
-              <OptionDetail key={k} s={byKey[k]} />
+              <OptionDetail key={k} s={byKey[k]} onResource={onResource} />
             ))}
           </div>
         </Card>
@@ -362,7 +410,13 @@ export function AiAdvisorPage() {
             </ul>
             <Text size={200} className={styles.muted}>
               Once your company chooses,{" "}
-              <Link inline onClick={() => navigate("/kreweaim")}>
+              <Link
+                inline
+                onClick={() => {
+                  activity.log([{ type: "opened_kreweaim" }], { now: true });
+                  navigate("/kreweaim");
+                }}
+              >
                 KreweAIM
               </Link>{" "}
               coaches each person on the
@@ -372,18 +426,74 @@ export function AiAdvisorPage() {
         </Card>
       )}
 
-      <Accordion collapsible>
+      <Card>
+        <AdvisorChat activity={activity} title="Still deciding? Ask the advisor" />
+      </Card>
+
+      <Accordion
+        collapsible
+        onToggle={(_, d) => {
+          if (d.openItems.includes("all")) activity.log([{ type: "view_all_options" }]);
+        }}
+      >
         <AccordionItem value="all">
           <AccordionHeader>Every option we considered, and how it scored for you</AccordionHeader>
           <AccordionPanel>
             <div className={styles.section}>
               {result.scored.map((s) => (
-                <OptionDetail key={s.key} s={s} />
+                <OptionDetail key={s.key} s={s} onResource={onResource} />
               ))}
             </div>
           </AccordionPanel>
         </AccordionItem>
       </Accordion>
+
+      <Card>
+        <div className={styles.section}>
+          <Title3>Did this help you decide?</Title3>
+          {activity.session?.rating ? (
+            <Text>Thank you. Your feedback helps NOIT Group make this advisor better.</Text>
+          ) : (
+            <>
+              <div className={styles.row}>
+                <Button
+                  icon={<ThumbLike24Regular />}
+                  appearance={helpedChoice === true ? "primary" : "secondary"}
+                  onClick={() => setHelpedChoice(true)}
+                >
+                  Yes, it helped
+                </Button>
+                <Button
+                  icon={<ThumbDislike24Regular />}
+                  appearance={helpedChoice === false ? "primary" : "secondary"}
+                  onClick={() => setHelpedChoice(false)}
+                >
+                  Not really
+                </Button>
+              </div>
+              {helpedChoice !== null && (
+                <>
+                  <Textarea
+                    value={helpedNote}
+                    maxLength={1000}
+                    placeholder={helpedChoice ? "What was most useful? (optional)" : "What were you hoping to find? (optional)"}
+                    onChange={(_, d) => setHelpedNote(d.value)}
+                  />
+                  <div>
+                    <Button
+                      appearance="primary"
+                      disabled={isDemoMode || !activity.canAsk}
+                      onClick={() => activity.rate(helpedChoice, helpedNote).catch(() => setError("Your feedback did not save. Try again."))}
+                    >
+                      Send feedback
+                    </Button>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </Card>
 
       {error && (
         <MessageBar intent="error">
@@ -401,14 +511,23 @@ export function AiAdvisorPage() {
       )}
 
       <div className={styles.row}>
-        <Button icon={<ArrowLeft24Regular />} onClick={() => setStep(QUESTIONS.length - 1)}>
+        <Button
+          icon={<ArrowLeft24Regular />}
+          onClick={() => {
+            activity.log([{ type: "change_answers" }]);
+            setStep(QUESTIONS.length - 1);
+          }}
+        >
           Change answers
         </Button>
         <Button
           icon={<ArrowSync24Regular />}
           onClick={() => {
+            activity.log([{ type: "restart" }], { result: null, now: true });
             setAnswers({});
             setSent(null);
+            setHelpedChoice(null);
+            setHelpedNote("");
             setStep(0);
           }}
         >

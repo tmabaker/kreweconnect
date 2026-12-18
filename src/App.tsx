@@ -75,6 +75,9 @@ const MyWorkPage = lazy(() =>
 const KreweAimPage = lazy(() =>
   import("./apps/kreweaim/KreweAimPage").then((m) => ({ default: m.KreweAimPage }))
 );
+const AdvisorReviewPage = lazy(() =>
+  import("./apps/kreweaim/AdvisorReviewPage").then((m) => ({ default: m.AdvisorReviewPage }))
+);
 const AiAdvisorPage = lazy(() =>
   import("./apps/kreweaim/AiAdvisorPage").then((m) => ({ default: m.AiAdvisorPage }))
 );
@@ -152,6 +155,8 @@ function App() {
                 <Route path="/kreweaim" element={<KreweAimPage />} />
                 {/* The KreweAIM Advisor: open to every signed-in person; runs in the browser and stores nothing. */}
                 <Route path="/kreweaim/advisor" element={<AiAdvisorPage />} />
+                {/* Advisor activity across every company: NOIT staff only (the API refuses anyone else too). */}
+                <Route path="/kreweaim/advisor/review" element={<MspAdminRoute area="Advisor activity"><AdvisorReviewPage /></MspAdminRoute>} />
                 {/* KreweBenchmark — client-reachable by invitation only; the API decides from the caller's token. */}
                 <Route path="/krewebenchmark" element={<KreweBenchmarkPage />} />
               </Route>
