@@ -46,7 +46,7 @@ app.http('config', { methods: ['GET'], authLevel: 'anonymous', route: 'config', 
     stageMeta[type] = { label: def.label, stages: Object.fromEntries(Object.entries(def.stages).map(([k, s]) => [k, { label: s.label, owner: s.owner, step: s.step, help: s.help || '' }])) };
   }
   return ok({
-    client: data.client, stores: data.stores, departments: data.departments, jobTitles: data.jobTitles,
+    client: data.client, stores: data.stores, departments: data.departments, jobTitles: data.jobTitles, titleDepartments: data.titleDepartments,
     applications: data.applications, equipment: data.equipment, accessProfiles: data.accessProfiles.groups,
     packetItems: data.packetItems, screeningItems: data.screeningItems, dayOneItems: data.dayOneItems,
     terminationTypes: data.terminationTypes, changeTypes: data.changeTypes, noticeStandards: data.noticeStandards,

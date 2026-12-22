@@ -1,6 +1,7 @@
 'use strict';
 const { app } = require('@azure/functions');
 const { route, ok, created, readJson, HttpError } = require('../lib/http');
+const positions = require('../lib/positions');
 const people = require('../lib/people');
 const workflow = require('../lib/workflow');
 const graph = require('../lib/graph');
@@ -87,6 +88,8 @@ app.http('people-update', { methods: ['PATCH'], authLevel: 'anonymous', route: '
   const p = await people.get(request.params.id);
   if (!p) throw new HttpError(404, 'Person not found.');
   const body = await readJson(request);
+  const position = k => body[k] === undefined ? (p[k] || '') : String(body[k]).trim().slice(0, 200);
+  if (position('department') !== (p.department || '') || position('title') !== (p.title || '')) positions.check(position('department'), position('title'));
   for (const k of ['firstName', 'lastName', 'preferredName', 'personalEmail', 'employeeNumber', 'workEmail', 'notes', 'department', 'title', 'managerUpn', 'managerName', 'storeId']) if (body[k] !== undefined) p[k] = String(body[k]).trim().slice(0, 200);
   if (body.mobile !== undefined) p.mobile = people.normMobile(body.mobile);
   if (body.hireDate !== undefined && (body.hireDate === '' || /^\d{4}-\d{2}-\d{2}$/.test(String(body.hireDate)))) p.hireDate = String(body.hireDate);

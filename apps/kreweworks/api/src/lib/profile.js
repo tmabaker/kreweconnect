@@ -62,6 +62,7 @@ function normalize(raw, source) {
   p.training = require('./modules-config').training(raw.training);
   p.careers = require('./modules-config').careers(raw.careers);
   p.workflowHelp = raw.workflowHelp || {};
+  p.titleDepartments = titleDepartments(raw, source);
   p.accessProfiles = raw.accessProfiles || { groups: {} };
   p.itPartner = raw.itPartner || null;
   p.techtools = raw.techtools || null;
@@ -70,6 +71,19 @@ function normalize(raw, source) {
   p.initialAccess = Array.isArray(raw.initialAccess) ? raw.initialAccess : [];
   p.help = require('./help').normalize(raw.help);
   return p;
+}
+
+// Optional: the departments each job title may sit in. When present it must cover every title, so a
+// title cannot silently drop off the form, and may only name listed departments.
+function titleDepartments(raw, source) {
+  const map = raw.titleDepartments;
+  if (!map) return null;
+  for (const t of raw.jobTitles) if (!Array.isArray(map[t]) || !map[t].length) throw new Error(`KreweWorks profile ${source}: titleDepartments has no department for "${t}".`);
+  for (const [t, depts] of Object.entries(map)) {
+    if (!raw.jobTitles.includes(t)) throw new Error(`KreweWorks profile ${source}: titleDepartments names "${t}", which is not in jobTitles.`);
+    for (const d of depts) if (!raw.departments.includes(d)) throw new Error(`KreweWorks profile ${source}: titleDepartments puts "${t}" in "${d}", which is not in departments.`);
+  }
+  return map;
 }
 
 let cached = null;
