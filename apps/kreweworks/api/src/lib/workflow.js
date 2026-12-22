@@ -7,6 +7,7 @@ const model = require('./model');
 const people = require('./people');
 const data = require('./profile');
 const packet = require('./packet');
+const positions = require('./positions');
 const config = require('./config');
 
 const PK = 'requests';
@@ -126,6 +127,7 @@ async function createHire(input, actor) {
   if (!people.storeById(storeId)) throw new HttpError(400, 'Choose the store the employee will work at.');
   if (!clean(input.department)) throw new HttpError(400, 'Department is required.');
   if (!clean(input.title)) throw new HttpError(400, 'Job title is required.');
+  positions.check(clean(input.department, 80), clean(input.title, 80));
   if (!clean(input.managerUpn)) throw new HttpError(400, 'Direct manager is required.');
   const mobile = people.normMobile(input.mobile);
   if (!mobile) throw new HttpError(400, 'A mobile number is required. Temporary credentials are delivered by text message.');
@@ -199,6 +201,7 @@ async function createChange(input, actor) {
   if (!effectiveDate) throw new HttpError(400, 'Effective date is required.');
   const to = input.to || {};
   if (types.includes('transfer') && !people.storeById(to.storeId)) throw new HttpError(400, 'Choose the destination store.');
+  positions.checkChange(types, person, { department: clean(to.department, 80), title: clean(to.title, 80) });
   const mobile = changeMobile(to.mobile);
   if (types.includes('contact') && !mobile) throw new HttpError(400, 'Enter the new mobile number, with area code.');
   const r = {
@@ -401,6 +404,7 @@ async function applyAction(r, action, payload, actor) {
     switch (action) {
       case 'edit': {
         const to = payload.to || {};
+        if (to.department !== undefined || to.title !== undefined) positions.checkChange(c.changeTypes, c.from, { department: to.department !== undefined ? clean(to.department, 200) : c.to.department, title: to.title !== undefined ? clean(to.title, 200) : c.to.title });
         for (const k of ['storeId', 'department', 'title', 'managerUpn', 'managerName', 'extension', 'endpointName', 'workArea', 'firstName', 'lastName', 'preferredName']) if (to[k] !== undefined) c.to[k] = clean(to[k], 200);
         if (to.mobile !== undefined && c.changeTypes.includes('contact')) { const m = changeMobile(to.mobile); if (!m) throw new HttpError(400, 'Enter the new mobile number, with area code.'); c.to.mobile = m; }
         for (const k of ['accessAdd', 'accessRemove', 'equipment', 'reason']) if (payload[k] !== undefined) c[k] = clean(payload[k], 2000);
