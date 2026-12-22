@@ -39,3 +39,12 @@ test("CDK temporary passwords use the protected deployment setting", () => {
   assert.equal(temporaryPassword({ CDK_INITIAL_PASSWORD: configured }), configured);
   assert.throws(() => temporaryPassword({}), /CDK_INITIAL_PASSWORD/);
 });
+
+test("accounting uses the shared ledger and only accounts the store has", () => {
+  const clerk = resolveCDK("Geaux SuperCenter - Baton Rouge", "Administration", "Accounting - Clerk");
+  assert.deepEqual(clerk.accounts, ["AC", "GC-A", "GSC-FI", "GSC-SL", "GSC-V"]);
+  const billing = resolveCDK("Geaux Ford - Denham Springs", "Administration", "Accounting - Billing");
+  assert.deepEqual(billing.accounts, ["AC", "GC-A"]);
+  const advisor = resolveCDK("Geaux SuperCenter - Baton Rouge", "Service", "Service Advisor");
+  assert.equal(advisor.state, "manual");
+});

@@ -6,7 +6,7 @@ export const GEAUX_TENANT_ID = "4ceb1a80-7fd3-4760-a827-aedf07b8d4fa";
 
 type Dict = Record<string, unknown>;
 type Template = { access?: string; profile?: string; accounts?: string[]; roles?: string[]; review?: boolean; note?: string };
-type Store = { prefix: string | null; dmsCompany: string | null; storeId: string; storeName: string };
+type Store = { prefix: string | null; storeAccounts?: string[]; dmsCompany: string | null; storeId: string; storeName: string };
 
 export type CDKAssignment = {
   state: "ok" | "no-access" | "manual" | "unknown-title" | "unknown-store";
@@ -50,8 +50,15 @@ export function resolveCDK(company: string, department: string, title: string): 
   if (template.access === "none") return { ...base, state: "no-access", store, note: template.note };
   if (template.access === "manual") return { ...base, state: "manual", store, reviewRequired: true, note: template.note };
   const literal = new Set((cfg.literalAccounts as string[]) || []);
-  const accounts = (template.accounts || []).map(code =>
-    literal.has(code) ? code : store.prefix ? store.prefix + "-" + code : code
+  // sharedAccounts: codes that mean one group-wide account. storeAccounts: the codes that exist in CDK for a store.
+  const shared = record(cfg.sharedAccounts) as Record<string, string>;
+  const wanted = template.accounts || [];
+  const codes = wanted.filter(code => literal.has(code) || shared[code] || !store.storeAccounts || store.storeAccounts.includes(code));
+  if (wanted.length && !codes.length) {
+    return { ...base, state: "manual", store, reviewRequired: true, note: "CDK has no " + wanted.join(", ") + " account for " + company + ". Ask which account to use." };
+  }
+  const accounts = codes.map(code =>
+    literal.has(code) ? code : shared[code] ? shared[code] : store.prefix ? store.prefix + "-" + code : code
   );
   return {
     ...base,
