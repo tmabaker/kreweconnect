@@ -80,25 +80,25 @@
       "storeName": "Gulf Auto Direct"
     },
     "Geaux Ford - Denham Springs": {
-      "prefix": "GFDS",
+      "prefix": "GFDS", "storeAccounts": ["FI", "I", "S", "SL", "V"],
       "dmsCompany": "23",
       "storeId": "S200303084",
       "storeName": "Geaux Ford of Denham Springs"
     },
     "Geaux CDJR - Denham Springs": {
-      "prefix": "GDS",
+      "prefix": "GDS", "storeAccounts": ["FI", "I", "S", "SL", "V"],
       "dmsCompany": "24",
       "storeId": "S200303080",
       "storeName": "Geaux CDJR Denham Springs"
     },
     "Volvo - Baton Rouge": {
-      "prefix": "GV",
+      "prefix": "GV", "storeAccounts": ["FI", "I", "S", "SL", "V"],
       "dmsCompany": "25",
       "storeId": "S200303081",
       "storeName": "Geaux Volvo"
     },
     "Geaux SuperCenter - Baton Rouge": {
-      "prefix": "GSC",
+      "prefix": "GSC", "storeAccounts": ["FI", "SL", "V"],
       "dmsCompany": "25",
       "storeId": "S200303081",
       "storeName": "Geaux Volvo (shared box, pending review)"
@@ -341,7 +341,7 @@
       "profile": "AGOFF",
       "accounts": [
         "AC",
-        "A"
+        "A", "FI", "SL", "V"
       ],
       "roles": [
         "GL Apprentice"
@@ -467,6 +467,7 @@
   "literalAccounts": [
     "AC"
   ],
+  "sharedAccounts": { "A": "GC-A" },
   "standards": [
     "MFA on in Command Center from day one.",
     "One named account per person; no shared logins.",
